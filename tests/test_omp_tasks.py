@@ -99,6 +99,35 @@ def test_snake_validator_rejects_comment_only_javascript(tmp_path: Path):
     assert result["js_signals"]["keydown_listener"] is False
 
 
+def test_snake_validator_rejects_string_only_implementation_snippets(tmp_path: Path):
+    workspace = create_task_workspace("snake_game", tmp_path)
+    (workspace / "index.html").write_text(
+        '<div id="game-board"></div><div id="score"></div><button id="restart"></button>'
+    )
+    (workspace / "style.css").write_text("#game-board { display: grid; }\n")
+    (workspace / "game.js").write_text(
+        """
+let snake = [];
+let food = {};
+let score = 0;
+let gameOver = false;
+const restartButton = document.getElementById('restart');
+const fakeImplementation = `
+document.addEventListener('keydown', event => event.preventDefault());
+restartButton.addEventListener('click', () => {});
+scoreElement.textContent = score;
+food = { x: Math.floor(Math.random() * 20), y: Math.floor(Math.random() * 20) };
+setInterval(gameLoop, 100);
+if (head.x < 0) { gameOver = true; }
+`;
+"""
+    )
+    result = validate_task("snake_game", workspace, "Done.")
+    assert result["ok"] is False
+    assert result["js_signals"]["keydown_listener"] is False
+    assert result["js_signals"]["game_loop"] is False
+
+
 def test_snake_validator_rejects_external_network_assets(tmp_path: Path):
     workspace = create_task_workspace("snake_game", tmp_path)
     write_minimal_snake(workspace)

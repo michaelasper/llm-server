@@ -197,29 +197,20 @@ def _balanced_js_delimiters(source: str) -> bool:
 
 
 def _snake_js_signals(source: str) -> dict[str, bool]:
-    code = _strip_js_comments(source)
-    masked = _mask_js_comments_and_strings(source)
+    code = _mask_js_comments_and_strings(source)
     return {
-        "snake_state": bool(re.search(r"\bsnake\b", masked)),
-        "food_state": bool(re.search(r"\bfood\b", masked)),
-        "score_state": bool(re.search(r"\bscore\b", masked)),
-        "game_over_state": bool(re.search(r"\bgameOver\b", masked)),
-        "restart_state": bool(re.search(r"\brestart\w*\b", masked)),
-        "keydown_listener": bool(
-            re.search(r"(?:addEventListener\s*\(\s*['\"]keydown['\"]|\.onkeydown\s*=|\bonkeydown\s*=)", code)
+        "snake_state": bool(re.search(r"\bsnake\b", code)),
+        "food_state": bool(re.search(r"\bfood\b", code)),
+        "score_state": bool(re.search(r"\bscore\b", code)),
+        "game_over_state": bool(re.search(r"\bgameOver\b", code)),
+        "restart_state": bool(re.search(r"\brestart\w*\b", code)),
+        "keydown_listener": _has_event_listener(source, code, "keydown") or bool(
+            re.search(r"(?:\.onkeydown\s*=|\bonkeydown\s*=)", code)
         ),
-        "restart_click_handler": bool(
-            re.search(
-                r"(?:restart\w*|getElementById\s*\(\s*['\"][^'\"]*restart|"
-                r"querySelector\s*\(\s*['\"][^'\"]*restart)[\s\S]{0,240}"
-                r"(?:addEventListener\s*\(\s*['\"]click['\"]|\.onclick\s*=|\bonclick\s*=)",
-                code,
-            )
-        ),
+        "restart_click_handler": _has_restart_click_handler(source, code),
         "score_update": bool(
             re.search(
-                r"(?:score\w*|getElementById\s*\(\s*['\"][^'\"]*score)[\s\S]{0,240}"
-                r"(?:textContent|innerText|innerHTML)\s*=",
+                r"(?:score\w*)[\s\S]{0,240}(?:textContent|innerText|innerHTML)\s*=",
                 code,
             )
             or re.search(r"(?:textContent|innerText|innerHTML)\s*=[\s\S]{0,120}\bscore\b", code)
@@ -236,6 +227,25 @@ def _snake_js_signals(source: str) -> dict[str, bool]:
             )
         ),
     }
+
+
+def _has_event_listener(source: str, masked: str, event_name: str) -> bool:
+    pattern = r"addEventListener\s*\(\s*(?P<quote>['\"])(?P<event>[\s\S]*?)(?P=quote)"
+    for match in re.finditer(pattern, masked):
+        if source[match.start("event") : match.end("event")] == event_name:
+            return True
+    return False
+
+
+def _has_restart_click_handler(source: str, masked: str) -> bool:
+    listener_pattern = (
+        r"(?:restart\w*)[\s\S]{0,240}"
+        r"addEventListener\s*\(\s*(?P<quote>['\"])(?P<event>[\s\S]*?)(?P=quote)"
+    )
+    for match in re.finditer(listener_pattern, masked):
+        if source[match.start("event") : match.end("event")] == "click":
+            return True
+    return bool(re.search(r"(?:restart\w*)[\s\S]{0,240}(?:\.onclick\s*=|\bonclick\s*=)", masked))
 
 
 def _external_asset_refs(html: str, css: str, js: str) -> list[str]:
@@ -310,14 +320,16 @@ def _mask_js_comments_and_strings(source: str) -> str:
                 output.extend("  ")
                 i += 2
                 continue
-            output.append("\n" if char == "\n" else " ")
             if char == quote:
+                output.append(char)
                 quote = None
+            else:
+                output.append("\n" if char == "\n" else " ")
             i += 1
             continue
         if char in {"'", '"', "`"}:
             quote = char
-            output.append(" ")
+            output.append(char)
             i += 1
             continue
         if char == "/" and nxt == "/":
@@ -357,29 +369,20 @@ def balanced_js_delimiters(source):
 
 
 def snake_js_signals(source):
-    code = strip_js_comments(source)
-    masked = mask_js_comments_and_strings(source)
+    code = mask_js_comments_and_strings(source)
     return {
-        "snake_state": bool(re.search(r"\\bsnake\\b", masked)),
-        "food_state": bool(re.search(r"\\bfood\\b", masked)),
-        "score_state": bool(re.search(r"\\bscore\\b", masked)),
-        "game_over_state": bool(re.search(r"\\bgameOver\\b", masked)),
-        "restart_state": bool(re.search(r"\\brestart\\w*\\b", masked)),
-        "keydown_listener": bool(
-            re.search(r"(?:addEventListener\\s*\\(\\s*['\\"]keydown['\\"]|\\.onkeydown\\s*=|\\bonkeydown\\s*=)", code)
+        "snake_state": bool(re.search(r"\\bsnake\\b", code)),
+        "food_state": bool(re.search(r"\\bfood\\b", code)),
+        "score_state": bool(re.search(r"\\bscore\\b", code)),
+        "game_over_state": bool(re.search(r"\\bgameOver\\b", code)),
+        "restart_state": bool(re.search(r"\\brestart\\w*\\b", code)),
+        "keydown_listener": has_event_listener(source, code, "keydown") or bool(
+            re.search(r"(?:\\.onkeydown\\s*=|\\bonkeydown\\s*=)", code)
         ),
-        "restart_click_handler": bool(
-            re.search(
-                r"(?:restart\\w*|getElementById\\s*\\(\\s*['\\"][^'\\"]*restart|"
-                r"querySelector\\s*\\(\\s*['\\"][^'\\"]*restart)[\\s\\S]{0,240}"
-                r"(?:addEventListener\\s*\\(\\s*['\\"]click['\\"]|\\.onclick\\s*=|\\bonclick\\s*=)",
-                code,
-            )
-        ),
+        "restart_click_handler": has_restart_click_handler(source, code),
         "score_update": bool(
             re.search(
-                r"(?:score\\w*|getElementById\\s*\\(\\s*['\\"][^'\\"]*score)[\\s\\S]{0,240}"
-                r"(?:textContent|innerText|innerHTML)\\s*=",
+                r"(?:score\\w*)[\\s\\S]{0,240}(?:textContent|innerText|innerHTML)\\s*=",
                 code,
             )
             or re.search(r"(?:textContent|innerText|innerHTML)\\s*=[\\s\\S]{0,120}\\bscore\\b", code)
@@ -396,6 +399,25 @@ def snake_js_signals(source):
             )
         ),
     }
+
+
+def has_event_listener(source, masked, event_name):
+    pattern = r"addEventListener\\s*\\(\\s*(?P<quote>['\\"])(?P<event>[\\s\\S]*?)(?P=quote)"
+    for match in re.finditer(pattern, masked):
+        if source[match.start("event") : match.end("event")] == event_name:
+            return True
+    return False
+
+
+def has_restart_click_handler(source, masked):
+    listener_pattern = (
+        r"(?:restart\\w*)[\\s\\S]{0,240}"
+        r"addEventListener\\s*\\(\\s*(?P<quote>['\\"])(?P<event>[\\s\\S]*?)(?P=quote)"
+    )
+    for match in re.finditer(listener_pattern, masked):
+        if source[match.start("event") : match.end("event")] == "click":
+            return True
+    return bool(re.search(r"(?:restart\\w*)[\\s\\S]{0,240}(?:\\.onclick\\s*=|\\bonclick\\s*=)", masked))
 
 
 def external_asset_refs(html, css, js):
@@ -470,14 +492,16 @@ def mask_js_comments_and_strings(source):
                 output.extend("  ")
                 i += 2
                 continue
-            output.append("\\n" if char == "\\n" else " ")
             if char == quote:
+                output.append(char)
                 quote = None
+            else:
+                output.append("\\n" if char == "\\n" else " ")
             i += 1
             continue
         if char in {"'", '"', "`"}:
             quote = char
-            output.append(" ")
+            output.append(char)
             i += 1
             continue
         if char == "/" and nxt == "/":
