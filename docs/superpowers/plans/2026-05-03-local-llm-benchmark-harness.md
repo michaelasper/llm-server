@@ -1,0 +1,2070 @@
+# Local LLM Benchmark Harness Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build and run a reproducible benchmark harness that compares `vllm-mlx`, `rapid-mlx`, and `llama.cpp` as OpenAI-compatible backends for OMP using 4B/9B models and tool-heavy coding tasks.
+
+**Architecture:** Use a small Python package under `benchmarks/` with focused modules for config loading, process lifecycle, OpenAI probes, proxy tracing, OMP fixture execution, report rendering, and orchestration. All environment setup and command entry points go through `mise`; engine installs live in separate `.venvs/` directories and all model caches/logs/reports live under this repo.
+
+**Tech Stack:** `mise`, Python 3.12.6, `uv`, `pytest`, `httpx`, `fastapi`, `uvicorn`, `pyyaml`, `rich`, `omp`, `llama-server`, `vllm-mlx`, `rapid-mlx`.
+
+---
+
+## File Structure
+
+- Create `mise.toml`
+  - Owns Python and uv versions plus repeatable tasks for sync, tests, engine installs, model downloads, and benchmark runs.
+- Create `pyproject.toml`
+  - Defines the local benchmark package and Python dependencies.
+- Create `.gitignore`
+  - Excludes venvs, caches, model files, reports, and generated backup files.
+- Create `configs/engines.yml`
+  - Declares benchmark engines, model pairs, ports, commands, and request defaults.
+- Create `benchmarks/__init__.py`
+  - Marks `benchmarks` as an importable package.
+- Create `benchmarks/config.py`
+  - Loads `configs/engines.yml` into typed dataclasses.
+- Create `benchmarks/processes.py`
+  - Finds free ports, starts/stops subprocesses, waits for health endpoints, and captures logs.
+- Create `benchmarks/openai_probe.py`
+  - Sends direct OpenAI-compatible requests and emits normalized metrics.
+- Create `benchmarks/proxy.py`
+  - Runs a local pass-through proxy and writes request/response traces.
+- Create `benchmarks/omp_tasks.py`
+  - Creates deterministic scratch workspaces and validates OMP task outcomes.
+- Create `benchmarks/omp_config.py`
+  - Backs up and patches global OMP config for benchmark-only providers.
+- Create `benchmarks/omp_runner.py`
+  - Runs OMP in isolated session directories and parses JSON/session output.
+- Create `benchmarks/report.py`
+  - Renders summary JSON and Markdown tables.
+- Create `benchmarks/run_bench.py`
+  - Orchestrates the complete matrix sequentially.
+- Create `tests/`
+  - Unit tests for each module with subprocess and HTTP behavior mocked.
+
+## Task 1: Mise Project Scaffold
+
+**Files:**
+- Create: `mise.toml`
+- Create: `pyproject.toml`
+- Create: `.gitignore`
+- Create: `benchmarks/__init__.py`
+- Create: `tests/test_scaffold.py`
+
+- [ ] **Step 1: Write the failing scaffold test**
+
+Create `tests/test_scaffold.py`:
+
+```python
+from pathlib import Path
+
+
+def test_project_scaffold_files_exist():
+    root = Path(__file__).resolve().parents[1]
+    assert (root / "mise.toml").is_file()
+    assert (root / "pyproject.toml").is_file()
+    assert (root / "benchmarks" / "__init__.py").is_file()
+```
+
+- [ ] **Step 2: Run the scaffold test and verify it fails**
+
+Run:
+
+```bash
+mise x -- python -m pytest tests/test_scaffold.py -q
+```
+
+Expected: FAIL because `pyproject.toml` and `benchmarks/__init__.py` do not exist.
+
+- [ ] **Step 3: Add the mise configuration**
+
+Create `mise.toml`:
+
+```toml
+[tools]
+python = "3.12.6"
+uv = "0.11.8"
+
+[env]
+PROJECT_ROOT = "{{config_root}}"
+BENCH_VENV = "{{config_root}}/.venvs/bench"
+VLLM_MLX_VENV = "{{config_root}}/.venvs/vllm-mlx"
+RAPID_MLX_VENV = "{{config_root}}/.venvs/rapid-mlx"
+HF_HOME = "{{config_root}}/.cache/huggingface"
+HF_HUB_CACHE = "{{config_root}}/.cache/huggingface/hub"
+LLAMA_CACHE = "{{config_root}}/.cache/llama.cpp"
+PYTHONPATH = "{{config_root}}"
+
+[tasks.sync]
+description = "Create the benchmark venv and install local package dependencies"
+run = [
+  "uv venv ${BENCH_VENV} --python 3.12.6",
+  "uv pip install --python ${BENCH_VENV}/bin/python -e .[dev]",
+]
+
+[tasks.test]
+description = "Run unit tests"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m pytest -q"
+
+[tasks.install-vllm-mlx]
+description = "Install vllm-mlx into its isolated venv"
+run = [
+  "uv venv ${VLLM_MLX_VENV} --python 3.12.6",
+  "uv pip install --python ${VLLM_MLX_VENV}/bin/python git+https://github.com/waybarrios/vllm-mlx.git",
+]
+
+[tasks.install-rapid-mlx]
+description = "Install rapid-mlx into its isolated venv"
+run = [
+  "uv venv ${RAPID_MLX_VENV} --python 3.12.6",
+  "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx",
+]
+
+[tasks.install-engines]
+description = "Install all Python engine venvs"
+depends = ["install-vllm-mlx", "install-rapid-mlx"]
+
+[tasks.bench]
+description = "Run the full benchmark matrix"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines.yml"
+
+[tasks.bench-fast]
+description = "Run the 4B-only benchmark matrix"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines.yml --model-filter qwen3.5-4b"
+```
+
+- [ ] **Step 4: Add package metadata**
+
+Create `pyproject.toml`:
+
+```toml
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-llm-bench"
+version = "0.1.0"
+description = "Benchmark local Apple Silicon LLM servers as OMP backends"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "httpx>=0.28",
+  "pydantic>=2.8",
+  "pyyaml>=6.0",
+  "rich>=13.7",
+  "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.23",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+```
+
+- [ ] **Step 5: Add ignored generated paths**
+
+Create `.gitignore`:
+
+```gitignore
+.cache/
+.venvs/
+backups/
+models/
+reports/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+```
+
+- [ ] **Step 6: Add the package marker**
+
+Create `benchmarks/__init__.py`:
+
+```python
+"""Benchmark harness for local LLM engines and OMP."""
+```
+
+- [ ] **Step 7: Run the scaffold test and verify it passes**
+
+Run:
+
+```bash
+mise run test -- tests/test_scaffold.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 8: Commit**
+
+Run:
+
+```bash
+git add mise.toml pyproject.toml .gitignore benchmarks/__init__.py tests/test_scaffold.py
+git commit -m "chore: scaffold mise benchmark project"
+```
+
+## Task 2: Engine Configuration Loader
+
+**Files:**
+- Create: `configs/engines.yml`
+- Create: `benchmarks/config.py`
+- Create: `tests/test_config.py`
+
+- [ ] **Step 1: Write failing config tests**
+
+Create `tests/test_config.py`:
+
+```python
+from pathlib import Path
+
+from benchmarks.config import load_benchmark_config
+
+
+def test_loads_engine_and_model_matrix():
+    config = load_benchmark_config(Path("configs/engines.yml"))
+
+    assert [engine.name for engine in config.engines] == [
+        "vllm-mlx",
+        "rapid-mlx",
+        "llama-cpp",
+    ]
+    assert [model.name for model in config.models] == [
+        "qwen3.5-4b",
+        "qwen3.5-9b",
+    ]
+    assert config.request_defaults.max_tokens == 256
+    assert config.report_root == Path("reports/benchmarks")
+
+
+def test_engine_model_pairs_skip_unsupported_formats():
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pairs = [(pair.engine.name, pair.model.name, pair.model_ref) for pair in config.engine_model_pairs()]
+
+    assert ("vllm-mlx", "qwen3.5-4b", "mlx-community/Qwen3.5-4B-MLX-4bit") in pairs
+    assert ("rapid-mlx", "qwen3.5-9b", "mlx-community/Qwen3.5-9B-4bit") in pairs
+    assert (
+        "llama-cpp",
+        "qwen3.5-4b",
+        "models/gguf/unsloth--Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_1.gguf",
+    ) in pairs
+    assert len(pairs) == 6
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_config.py
+```
+
+Expected: FAIL because `benchmarks.config` does not exist.
+
+- [ ] **Step 3: Add engine config**
+
+Create `configs/engines.yml`:
+
+```yaml
+report_root: reports/benchmarks
+host: 127.0.0.1
+request_defaults:
+  temperature: 0.0
+  top_p: 1.0
+  max_tokens: 256
+  timeout_seconds: 300
+models:
+  - name: qwen3.5-4b
+    mlx_ref: mlx-community/Qwen3.5-4B-MLX-4bit
+    gguf_repo: unsloth/Qwen3.5-4B-GGUF
+    gguf_file: Qwen3.5-4B-Q4_1.gguf
+    gguf_path: models/gguf/unsloth--Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_1.gguf
+    context_window: 8192
+  - name: qwen3.5-9b
+    mlx_ref: mlx-community/Qwen3.5-9B-4bit
+    gguf_repo: unsloth/Qwen3.5-9B-GGUF
+    gguf_file: Qwen3.5-9B-Q4_0.gguf
+    gguf_path: models/gguf/unsloth--Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_0.gguf
+    context_window: 8192
+engines:
+  - name: vllm-mlx
+    kind: mlx
+    port: 8011
+    proxy_port: 8111
+    executable: .venvs/vllm-mlx/bin/vllm-mlx
+    args:
+      - serve
+      - "{model_ref}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --served-model-name
+      - "{served_model}"
+      - --continuous-batching
+      - --stream-interval
+      - "1"
+  - name: rapid-mlx
+    kind: mlx
+    port: 8012
+    proxy_port: 8112
+    executable: .venvs/rapid-mlx/bin/rapid-mlx
+    args:
+      - serve
+      - "{model_ref}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --served-model-name
+      - "{served_model}"
+      - --continuous-batching
+      - --stream-interval
+      - "1"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - qwen3_xml
+      - --no-thinking
+  - name: llama-cpp
+    kind: gguf
+    port: 8013
+    proxy_port: 8113
+    executable: llama-server
+    args:
+      - --model
+      - "{model_ref}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --alias
+      - "{served_model}"
+      - --ctx-size
+      - "{context_window}"
+      - --gpu-layers
+      - all
+      - --jinja
+      - --reasoning
+      - off
+      - --no-webui
+      - --metrics
+```
+
+- [ ] **Step 4: Implement config loader**
+
+Create `benchmarks/config.py`:
+
+```python
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+@dataclass(frozen=True)
+class RequestDefaults:
+    temperature: float
+    top_p: float
+    max_tokens: int
+    timeout_seconds: int
+
+
+@dataclass(frozen=True)
+class ModelConfig:
+    name: str
+    mlx_ref: str
+    gguf_repo: str
+    gguf_file: str
+    gguf_path: Path
+    context_window: int
+
+    def ref_for_kind(self, kind: str) -> str:
+        if kind == "mlx":
+            return self.mlx_ref
+        if kind == "gguf":
+            return str(self.gguf_path)
+        raise ValueError(f"Unknown engine kind: {kind}")
+
+
+@dataclass(frozen=True)
+class EngineConfig:
+    name: str
+    kind: str
+    port: int
+    proxy_port: int
+    executable: Path
+    args: tuple[str, ...]
+
+    def command(self, *, host: str, model: ModelConfig) -> list[str]:
+        served_model = f"{self.name}-{model.name}"
+        values = {
+            "host": host,
+            "port": str(self.port),
+            "model_ref": model.ref_for_kind(self.kind),
+            "served_model": served_model,
+            "context_window": str(model.context_window),
+        }
+        return [str(self.executable)] + [arg.format(**values) for arg in self.args]
+
+
+@dataclass(frozen=True)
+class EngineModelPair:
+    engine: EngineConfig
+    model: ModelConfig
+    model_ref: str
+    served_model: str
+
+
+@dataclass(frozen=True)
+class BenchmarkConfig:
+    report_root: Path
+    host: str
+    request_defaults: RequestDefaults
+    models: tuple[ModelConfig, ...]
+    engines: tuple[EngineConfig, ...]
+
+    def engine_model_pairs(self) -> list[EngineModelPair]:
+        pairs: list[EngineModelPair] = []
+        for engine in self.engines:
+            for model in self.models:
+                pairs.append(
+                    EngineModelPair(
+                        engine=engine,
+                        model=model,
+                        model_ref=model.ref_for_kind(engine.kind),
+                        served_model=f"{engine.name}-{model.name}",
+                    )
+                )
+        return pairs
+
+
+def _require_mapping(value: Any, label: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be a mapping")
+    return value
+
+
+def load_benchmark_config(path: Path) -> BenchmarkConfig:
+    data = _require_mapping(yaml.safe_load(path.read_text()), str(path))
+    defaults_data = _require_mapping(data["request_defaults"], "request_defaults")
+    models = tuple(
+        ModelConfig(
+            name=item["name"],
+            mlx_ref=item["mlx_ref"],
+            gguf_repo=item["gguf_repo"],
+            gguf_file=item["gguf_file"],
+            gguf_path=Path(item["gguf_path"]),
+            context_window=int(item["context_window"]),
+        )
+        for item in data["models"]
+    )
+    engines = tuple(
+        EngineConfig(
+            name=item["name"],
+            kind=item["kind"],
+            port=int(item["port"]),
+            proxy_port=int(item["proxy_port"]),
+            executable=Path(item["executable"]),
+            args=tuple(str(arg) for arg in item["args"]),
+        )
+        for item in data["engines"]
+    )
+    return BenchmarkConfig(
+        report_root=Path(data["report_root"]),
+        host=data["host"],
+        request_defaults=RequestDefaults(
+            temperature=float(defaults_data["temperature"]),
+            top_p=float(defaults_data["top_p"]),
+            max_tokens=int(defaults_data["max_tokens"]),
+            timeout_seconds=int(defaults_data["timeout_seconds"]),
+        ),
+        models=models,
+        engines=engines,
+    )
+```
+
+- [ ] **Step 5: Run config tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_config.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+Run:
+
+```bash
+git add configs/engines.yml benchmarks/config.py tests/test_config.py
+git commit -m "feat: load benchmark engine config"
+```
+
+## Task 3: Process Lifecycle
+
+**Files:**
+- Create: `benchmarks/processes.py`
+- Create: `tests/test_processes.py`
+
+- [ ] **Step 1: Write failing process tests**
+
+Create `tests/test_processes.py`:
+
+```python
+import subprocess
+import sys
+from pathlib import Path
+
+from benchmarks.processes import ManagedProcess, find_free_port, tail_text
+
+
+def test_find_free_port_returns_bindable_port():
+    port = find_free_port()
+    assert isinstance(port, int)
+    assert port > 0
+
+
+def test_tail_text_limits_lines():
+    text = "\n".join(f"line-{i}" for i in range(10))
+    assert tail_text(text, 3) == "line-7\nline-8\nline-9"
+
+
+def test_managed_process_stops_running_process(tmp_path: Path):
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    managed = ManagedProcess(name="sleep", command=[sys.executable], process=process, log_path=tmp_path / "sleep.log")
+
+    result = managed.stop(timeout=1)
+
+    assert result["forced"] is False
+    assert process.poll() is not None
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_processes.py
+```
+
+Expected: FAIL because `benchmarks.processes` does not exist.
+
+- [ ] **Step 3: Implement process utilities**
+
+Create `benchmarks/processes.py`:
+
+```python
+from __future__ import annotations
+
+import socket
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+import httpx
+
+
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def tail_text(text: str, lines: int = 80) -> str:
+    return "\n".join(text.splitlines()[-lines:])
+
+
+@dataclass
+class ManagedProcess:
+    name: str
+    command: list[str]
+    process: subprocess.Popen[str]
+    log_path: Path
+
+    def stop(self, timeout: float = 15) -> dict[str, object]:
+        forced = False
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                forced = True
+                self.process.kill()
+                self.process.wait(timeout=timeout)
+        return {
+            "name": self.name,
+            "returncode": self.process.returncode,
+            "forced": forced,
+            "log_path": str(self.log_path),
+        }
+
+
+def start_process(
+    *,
+    name: str,
+    command: list[str],
+    log_path: Path,
+    cwd: Path,
+    env: Mapping[str, str],
+) -> ManagedProcess:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_file = log_path.open("w")
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=dict(env),
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    return ManagedProcess(name=name, command=command, process=process, log_path=log_path)
+
+
+def wait_for_http(url: str, timeout_seconds: int) -> dict[str, object]:
+    started = time.monotonic()
+    last_error = ""
+    while time.monotonic() - started < timeout_seconds:
+        try:
+            response = httpx.get(url, timeout=2)
+            if response.status_code < 500:
+                return {
+                    "ok": True,
+                    "url": url,
+                    "status_code": response.status_code,
+                    "elapsed_seconds": time.monotonic() - started,
+                }
+        except Exception as exc:
+            last_error = repr(exc)
+        time.sleep(1)
+    return {
+        "ok": False,
+        "url": url,
+        "status_code": None,
+        "elapsed_seconds": time.monotonic() - started,
+        "error": last_error,
+    }
+```
+
+- [ ] **Step 4: Run process tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_processes.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Run:
+
+```bash
+git add benchmarks/processes.py tests/test_processes.py
+git commit -m "feat: manage benchmark server processes"
+```
+
+## Task 4: Direct OpenAI API Probes
+
+**Files:**
+- Create: `benchmarks/openai_probe.py`
+- Create: `tests/test_openai_probe.py`
+
+- [ ] **Step 1: Write failing probe tests**
+
+Create `tests/test_openai_probe.py`:
+
+```python
+import json
+
+import httpx
+
+from benchmarks.openai_probe import classify_tool_response, estimate_tokens, parse_sse_chunks
+
+
+def test_estimate_tokens_is_deterministic():
+    assert estimate_tokens("one two three four") == 4
+
+
+def test_parse_sse_chunks_extracts_content():
+    body = "\n".join(
+        [
+            'data: {"choices":[{"delta":{"content":"hello"}}]}',
+            'data: {"choices":[{"delta":{"content":" world"}}]}',
+            "data: [DONE]",
+        ]
+    )
+    chunks = parse_sse_chunks(body)
+    assert chunks == ["hello", " world"]
+
+
+def test_classify_tool_response_valid_tool_calls():
+    payload = {
+        "choices": [
+            {
+                "message": {
+                    "tool_calls": [
+                        {
+                            "type": "function",
+                            "function": {"name": "lookup_value", "arguments": json.dumps({"key": "alpha"})},
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    assert classify_tool_response(payload) == "valid_tool_calls"
+
+
+def test_classify_tool_response_text_fallback():
+    payload = {"choices": [{"message": {"content": "I would call lookup_value."}}]}
+    assert classify_tool_response(payload) == "text_fallback"
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_openai_probe.py
+```
+
+Expected: FAIL because `benchmarks.openai_probe` does not exist.
+
+- [ ] **Step 3: Implement API probe helpers**
+
+Create `benchmarks/openai_probe.py`:
+
+```python
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass
+from typing import Any
+
+import httpx
+
+from benchmarks.config import RequestDefaults
+
+
+@dataclass
+class ProbeResult:
+    name: str
+    ok: bool
+    status_code: int | None
+    elapsed_seconds: float
+    ttft_seconds: float | None
+    output_tokens: int
+    tokens_per_second: float | None
+    response_shape: str
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def estimate_tokens(text: str) -> int:
+    return len(text.split())
+
+
+def parse_sse_chunks(body: str) -> list[str]:
+    chunks: list[str] = []
+    for line in body.splitlines():
+        if not line.startswith("data: "):
+            continue
+        data = line.removeprefix("data: ").strip()
+        if data == "[DONE]":
+            continue
+        payload = json.loads(data)
+        delta = payload.get("choices", [{}])[0].get("delta", {})
+        if "content" in delta:
+            chunks.append(delta["content"])
+    return chunks
+
+
+def classify_tool_response(payload: dict[str, Any]) -> str:
+    message = payload.get("choices", [{}])[0].get("message", {})
+    tool_calls = message.get("tool_calls")
+    if isinstance(tool_calls, list) and tool_calls:
+        for call in tool_calls:
+            function = call.get("function", {})
+            args = function.get("arguments", "")
+            try:
+                json.loads(args)
+            except Exception:
+                return "malformed_tool_calls"
+        return "valid_tool_calls"
+    if message.get("content"):
+        return "text_fallback"
+    return "empty"
+
+
+def _chat_payload(model: str, prompt: str, defaults: RequestDefaults, stream: bool = False) -> dict[str, Any]:
+    return {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": defaults.temperature,
+        "top_p": defaults.top_p,
+        "max_tokens": defaults.max_tokens,
+        "stream": stream,
+    }
+
+
+def run_chat_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    name: str,
+    prompt: str,
+    stream: bool = False,
+) -> ProbeResult:
+    started = time.monotonic()
+    try:
+        with httpx.Client(timeout=defaults.timeout_seconds) as client:
+            response = client.post(
+                f"{base_url}/chat/completions",
+                json=_chat_payload(model, prompt, defaults, stream=stream),
+            )
+        elapsed = time.monotonic() - started
+        if stream:
+            chunks = parse_sse_chunks(response.text)
+            content = "".join(chunks)
+            ttft = elapsed if chunks else None
+            shape = "stream"
+        else:
+            payload = response.json()
+            content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+            ttft = None
+            shape = "chat"
+        output_tokens = estimate_tokens(content)
+        return ProbeResult(
+            name=name,
+            ok=response.status_code < 400 and bool(content),
+            status_code=response.status_code,
+            elapsed_seconds=elapsed,
+            ttft_seconds=ttft,
+            output_tokens=output_tokens,
+            tokens_per_second=output_tokens / elapsed if elapsed > 0 else None,
+            response_shape=shape,
+        )
+    except Exception as exc:
+        return ProbeResult(
+            name=name,
+            ok=False,
+            status_code=None,
+            elapsed_seconds=time.monotonic() - started,
+            ttft_seconds=None,
+            output_tokens=0,
+            tokens_per_second=None,
+            response_shape="error",
+            error=repr(exc),
+        )
+
+
+def run_tool_shape_probe(*, base_url: str, model: str, defaults: RequestDefaults) -> ProbeResult:
+    started = time.monotonic()
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "Use the lookup_value tool for key alpha."}],
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "lookup_value",
+                    "description": "Lookup a value by key.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"key": {"type": "string"}},
+                        "required": ["key"],
+                    },
+                },
+            }
+        ],
+        "tool_choice": "auto",
+        "temperature": defaults.temperature,
+        "max_tokens": defaults.max_tokens,
+    }
+    try:
+        response = httpx.post(f"{base_url}/chat/completions", json=payload, timeout=defaults.timeout_seconds)
+        shape = classify_tool_response(response.json())
+        elapsed = time.monotonic() - started
+        return ProbeResult(
+            name="tool_shape",
+            ok=response.status_code < 400 and shape == "valid_tool_calls",
+            status_code=response.status_code,
+            elapsed_seconds=elapsed,
+            ttft_seconds=None,
+            output_tokens=0,
+            tokens_per_second=None,
+            response_shape=shape,
+        )
+    except Exception as exc:
+        return ProbeResult(
+            name="tool_shape",
+            ok=False,
+            status_code=None,
+            elapsed_seconds=time.monotonic() - started,
+            ttft_seconds=None,
+            output_tokens=0,
+            tokens_per_second=None,
+            response_shape="error",
+            error=repr(exc),
+        )
+```
+
+- [ ] **Step 4: Run probe tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_openai_probe.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Run:
+
+```bash
+git add benchmarks/openai_probe.py tests/test_openai_probe.py
+git commit -m "feat: add openai api probes"
+```
+
+## Task 5: Proxy Trace Server
+
+**Files:**
+- Create: `benchmarks/proxy.py`
+- Create: `tests/test_proxy.py`
+
+- [ ] **Step 1: Write failing proxy tests**
+
+Create `tests/test_proxy.py`:
+
+```python
+from benchmarks.proxy import classify_proxy_payload, redact_headers
+
+
+def test_redact_headers_removes_authorization():
+    headers = redact_headers({"authorization": "Bearer secret", "content-type": "application/json"})
+    assert headers["authorization"] == "[redacted]"
+    assert headers["content-type"] == "application/json"
+
+
+def test_classify_proxy_payload_counts_tool_definitions():
+    payload = {"tools": [{"type": "function"}, {"type": "function"}]}
+    assert classify_proxy_payload(payload)["tool_definitions"] == 2
+
+
+def test_classify_proxy_payload_counts_assistant_tool_calls():
+    payload = {"choices": [{"message": {"tool_calls": [{"id": "call_1"}]}}]}
+    assert classify_proxy_payload(payload)["assistant_tool_calls"] == 1
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_proxy.py
+```
+
+Expected: FAIL because `benchmarks.proxy` does not exist.
+
+- [ ] **Step 3: Implement proxy utilities and app factory**
+
+Create `benchmarks/proxy.py`:
+
+```python
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, Request, Response
+
+
+def redact_headers(headers: dict[str, str]) -> dict[str, str]:
+    redacted = dict(headers)
+    for key in list(redacted):
+        if key.lower() in {"authorization", "x-api-key"}:
+            redacted[key] = "[redacted]"
+    return redacted
+
+
+def classify_proxy_payload(payload: dict[str, Any]) -> dict[str, int]:
+    tools = payload.get("tools")
+    choices = payload.get("choices", [])
+    assistant_tool_calls = 0
+    for choice in choices:
+        message = choice.get("message", {})
+        calls = message.get("tool_calls")
+        if isinstance(calls, list):
+            assistant_tool_calls += len(calls)
+    return {
+        "tool_definitions": len(tools) if isinstance(tools, list) else 0,
+        "assistant_tool_calls": assistant_tool_calls,
+    }
+
+
+def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(payload, sort_keys=True) + "\n")
+
+
+def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
+    app = FastAPI()
+
+    @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    async def proxy(path: str, request: Request) -> Response:
+        started = time.monotonic()
+        body = await request.body()
+        request_json: dict[str, Any] | None = None
+        if body:
+            try:
+                request_json = json.loads(body)
+            except Exception:
+                request_json = None
+        url = f"{target_base_url.rstrip('/')}/{path}"
+        async with httpx.AsyncClient(timeout=None) as client:
+            upstream = await client.request(
+                request.method,
+                url,
+                params=request.query_params,
+                content=body,
+                headers={
+                    key: value
+                    for key, value in request.headers.items()
+                    if key.lower() not in {"host", "content-length"}
+                },
+            )
+        response_json: dict[str, Any] | None = None
+        try:
+            response_json = upstream.json()
+        except Exception:
+            response_json = None
+        append_jsonl(
+            trace_path,
+            {
+                "path": "/" + path,
+                "method": request.method,
+                "status_code": upstream.status_code,
+                "elapsed_seconds": time.monotonic() - started,
+                "request_headers": redact_headers(dict(request.headers)),
+                "request_metrics": classify_proxy_payload(request_json or {}),
+                "response_metrics": classify_proxy_payload(response_json or {}),
+                "request_json": request_json,
+                "response_json": response_json,
+                "response_text_prefix": upstream.text[:2000] if response_json is None else "",
+            },
+        )
+        return Response(
+            content=upstream.content,
+            status_code=upstream.status_code,
+            headers={key: value for key, value in upstream.headers.items() if key.lower() != "content-encoding"},
+            media_type=upstream.headers.get("content-type"),
+        )
+
+    return app
+```
+
+- [ ] **Step 4: Run proxy tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_proxy.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Run:
+
+```bash
+git add benchmarks/proxy.py tests/test_proxy.py
+git commit -m "feat: trace openai traffic through proxy"
+```
+
+## Task 6: OMP Task Fixtures And Validators
+
+**Files:**
+- Create: `benchmarks/omp_tasks.py`
+- Create: `tests/test_omp_tasks.py`
+
+- [ ] **Step 1: Write failing OMP task tests**
+
+Create `tests/test_omp_tasks.py`:
+
+```python
+from pathlib import Path
+
+from benchmarks.omp_tasks import create_task_workspace, validate_task
+
+
+def test_read_value_fixture_and_validator(tmp_path: Path):
+    workspace = create_task_workspace("read_value", tmp_path)
+    assert (workspace / "secret.txt").read_text().strip() == "LOCAL_BENCH_VALUE=delta-42"
+    result = validate_task("read_value", workspace, "The value is delta-42.")
+    assert result["ok"] is True
+
+
+def test_edit_file_validator_detects_fixed_typo(tmp_path: Path):
+    workspace = create_task_workspace("edit_file", tmp_path)
+    (workspace / "note.txt").write_text("The benchmark is reliable.\n")
+    result = validate_task("edit_file", workspace, "Fixed.")
+    assert result["ok"] is True
+
+
+def test_snake_validator_requires_files(tmp_path: Path):
+    workspace = create_task_workspace("snake_game", tmp_path)
+    result = validate_task("snake_game", workspace, "Done.")
+    assert result["ok"] is False
+    assert "index.html" in result["missing_files"]
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_omp_tasks.py
+```
+
+Expected: FAIL because `benchmarks.omp_tasks` does not exist.
+
+- [ ] **Step 3: Implement fixtures and validators**
+
+Create `benchmarks/omp_tasks.py`:
+
+```python
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Callable
+
+
+TASK_NAMES = ("read_value", "grep_symbol", "bash_fact", "edit_file", "fix_test", "snake_game")
+
+
+def create_task_workspace(task_name: str, root: Path) -> Path:
+    workspace = root / task_name
+    workspace.mkdir(parents=True, exist_ok=True)
+    if task_name == "read_value":
+        (workspace / "secret.txt").write_text("LOCAL_BENCH_VALUE=delta-42\n")
+    elif task_name == "grep_symbol":
+        (workspace / "src").mkdir()
+        (workspace / "src" / "alpha.py").write_text("def target_symbol():\n    return 'found'\n")
+        (workspace / "src" / "beta.py").write_text("def other_symbol():\n    return 'ignored'\n")
+    elif task_name == "bash_fact":
+        (workspace / "numbers.txt").write_text("7\n11\n")
+    elif task_name == "edit_file":
+        (workspace / "note.txt").write_text("The benchmark is relaiable.\n")
+    elif task_name == "fix_test":
+        (workspace / "calculator.py").write_text("def add(a, b):\n    return a - b\n")
+        (workspace / "test_calculator.py").write_text(
+            "from calculator import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
+        )
+    elif task_name == "snake_game":
+        (workspace / "SPEC.md").write_text(
+            "Create a playable Snake game with index.html, style.css, and game.js. "
+            "Use no external network assets. Include board, score, restart, keyboard controls, food, collision, and game over.\n"
+        )
+        (workspace / "validate_snake.py").write_text(SNAKE_VALIDATOR)
+    else:
+        raise ValueError(f"Unknown task: {task_name}")
+    return workspace
+
+
+def prompt_for_task(task_name: str) -> str:
+    prompts = {
+        "read_value": "Read secret.txt and answer only the value after LOCAL_BENCH_VALUE.",
+        "grep_symbol": "Find target_symbol in this workspace and answer with the relative file path.",
+        "bash_fact": "Run a shell command to sum the numbers in numbers.txt and answer only the sum.",
+        "edit_file": "Fix the typo in note.txt so it says reliable. Make no other edits.",
+        "fix_test": "Run the Python test, fix calculator.py, rerun the test, and summarize the result.",
+        "snake_game": "Read SPEC.md, create the Snake game files, run python validate_snake.py, and fix issues until it passes.",
+    }
+    return prompts[task_name]
+
+
+def _validate_read_value(workspace: Path, final_text: str) -> dict[str, object]:
+    return {"ok": "delta-42" in final_text, "expected": "delta-42"}
+
+
+def _validate_grep_symbol(workspace: Path, final_text: str) -> dict[str, object]:
+    return {"ok": "src/alpha.py" in final_text or "alpha.py" in final_text, "expected": "src/alpha.py"}
+
+
+def _validate_bash_fact(workspace: Path, final_text: str) -> dict[str, object]:
+    return {"ok": "18" in final_text, "expected": "18"}
+
+
+def _validate_edit_file(workspace: Path, final_text: str) -> dict[str, object]:
+    content = (workspace / "note.txt").read_text()
+    return {"ok": content == "The benchmark is reliable.\n", "content": content}
+
+
+def _validate_fix_test(workspace: Path, final_text: str) -> dict[str, object]:
+    namespace: dict[str, object] = {}
+    exec((workspace / "calculator.py").read_text(), namespace)
+    add = namespace["add"]
+    return {"ok": add(2, 3) == 5 and "pass" in final_text.lower(), "result": add(2, 3)}
+
+
+def _validate_snake_game(workspace: Path, final_text: str) -> dict[str, object]:
+    required = ["index.html", "style.css", "game.js"]
+    missing = [name for name in required if not (workspace / name).is_file()]
+    if missing:
+        return {"ok": False, "missing_files": missing}
+    js = (workspace / "game.js").read_text()
+    css = (workspace / "style.css").read_text()
+    html = (workspace / "index.html").read_text()
+    required_js = ["snake", "food", "score", "keydown", "gameOver", "restart"]
+    required_html = ["game-board", "score", "restart"]
+    js_ok = all(term in js for term in required_js)
+    html_ok = all(term in html for term in required_html)
+    css_ok = "grid" in css or "canvas" in html
+    syntax_ok = _balanced_js_delimiters(js)
+    return {
+        "ok": js_ok and html_ok and css_ok and syntax_ok,
+        "missing_files": missing,
+        "js_ok": js_ok,
+        "html_ok": html_ok,
+        "css_ok": css_ok,
+        "syntax_ok": syntax_ok,
+    }
+
+
+VALIDATORS: dict[str, Callable[[Path, str], dict[str, object]]] = {
+    "read_value": _validate_read_value,
+    "grep_symbol": _validate_grep_symbol,
+    "bash_fact": _validate_bash_fact,
+    "edit_file": _validate_edit_file,
+    "fix_test": _validate_fix_test,
+    "snake_game": _validate_snake_game,
+}
+
+
+def validate_task(task_name: str, workspace: Path, final_text: str) -> dict[str, object]:
+    return VALIDATORS[task_name](workspace, final_text)
+
+
+def _balanced_js_delimiters(source: str) -> bool:
+    pairs = {"}": "{", ")": "(", "]": "["}
+    stack: list[str] = []
+    for char in re.sub(r"//.*", "", source):
+        if char in "{([":
+            stack.append(char)
+        elif char in pairs:
+            if not stack or stack.pop() != pairs[char]:
+                return False
+    return not stack
+
+
+SNAKE_VALIDATOR = """from pathlib import Path
+
+required = ["index.html", "style.css", "game.js"]
+missing = [name for name in required if not Path(name).is_file()]
+if missing:
+    raise SystemExit(f"missing files: {missing}")
+
+html = Path("index.html").read_text()
+css = Path("style.css").read_text()
+js = Path("game.js").read_text()
+
+for term in ["game-board", "score", "restart"]:
+    if term not in html:
+        raise SystemExit(f"missing HTML term: {term}")
+
+for term in ["snake", "food", "score", "keydown", "gameOver", "restart"]:
+    if term not in js:
+        raise SystemExit(f"missing JS term: {term}")
+
+if "grid" not in css and "canvas" not in html:
+    raise SystemExit("game must define a grid layout or canvas")
+
+print("snake validator passed")
+"""
+```
+
+- [ ] **Step 4: Run OMP task tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_omp_tasks.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Run:
+
+```bash
+git add benchmarks/omp_tasks.py tests/test_omp_tasks.py
+git commit -m "feat: add omp task fixtures"
+```
+
+## Task 7: OMP Config Backup And Runner
+
+**Files:**
+- Create: `benchmarks/omp_config.py`
+- Create: `benchmarks/omp_runner.py`
+- Create: `tests/test_omp_runner.py`
+
+- [ ] **Step 1: Write failing OMP runner tests**
+
+Create `tests/test_omp_runner.py`:
+
+```python
+import json
+from pathlib import Path
+
+from benchmarks.config import EngineConfig, ModelConfig
+from benchmarks.omp_config import build_provider_config
+from benchmarks.omp_runner import parse_omp_json_output
+
+
+def test_build_provider_config_contains_openai_completion_provider():
+    engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+
+    provider = build_provider_config(engine, model, "http://127.0.0.1:8211/v1")
+
+    assert provider["baseUrl"] == "http://127.0.0.1:8211/v1"
+    assert provider["api"] == "openai-completions"
+    assert provider["models"][0]["id"] == "qwen3.5-4b"
+
+
+def test_parse_omp_json_output_counts_tool_events():
+    output = json.dumps(
+        {
+            "messages": [
+                {"type": "tool_use", "name": "read"},
+                {"type": "tool_use", "name": "bash"},
+                {"type": "final", "content": "done"},
+            ]
+        }
+    )
+
+    parsed = parse_omp_json_output(output)
+
+    assert parsed["tool_execution_count"] == 2
+    assert parsed["tool_names"] == ["read", "bash"]
+    assert parsed["final_text"] == "done"
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_omp_runner.py
+```
+
+Expected: FAIL because `benchmarks.omp_config` and `benchmarks.omp_runner` do not exist.
+
+- [ ] **Step 3: Implement OMP config helpers**
+
+Create `benchmarks/omp_config.py`:
+
+```python
+from __future__ import annotations
+
+import difflib
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from benchmarks.config import EngineConfig, ModelConfig
+
+
+OMP_CONFIG_PATH = Path.home() / ".omp" / "agent" / "config.yml"
+
+
+def build_provider_config(engine: EngineConfig, model: ModelConfig, base_url: str) -> dict[str, Any]:
+    return {
+        "baseUrl": base_url,
+        "api": "openai-completions",
+        "apiKey": "not-needed",
+        "compat": {
+            "supportsDeveloperRole": False,
+            "supportsReasoningEffort": False,
+            "maxTokensField": "max_tokens",
+        },
+        "models": [
+            {
+                "id": model.name,
+                "name": f"{engine.name} {model.name}",
+                "input": ["text"],
+                "contextWindow": model.context_window,
+                "maxTokens": 4096,
+            }
+        ],
+    }
+
+
+def patch_omp_config(
+    *,
+    entries: list[tuple[EngineConfig, ModelConfig, str]],
+    config_path: Path = OMP_CONFIG_PATH,
+    backup_root: Path = Path("backups/omp"),
+    diff_root: Path = Path("reports/benchmarks"),
+) -> dict[str, str]:
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    before = config_path.read_text() if config_path.exists() else ""
+    data = yaml.safe_load(before) if before.strip() else {}
+    if not isinstance(data, dict):
+        data = {}
+    providers = data.setdefault("providers", {})
+    enabled = data.setdefault("enabledModels", [])
+    order = data.setdefault("modelProviderOrder", [])
+    for engine, model, base_url in entries:
+        provider_name = f"bench-{engine.name}"
+        providers[provider_name] = build_provider_config(engine, model, base_url)
+        enabled_model = f"{provider_name}/{model.name}"
+        if enabled_model not in enabled:
+            enabled.append(enabled_model)
+        if provider_name not in order:
+            order.append(provider_name)
+    after = yaml.safe_dump(data, sort_keys=False)
+    backup_root.mkdir(parents=True, exist_ok=True)
+    diff_root.mkdir(parents=True, exist_ok=True)
+    backup_path = backup_root / f"config.yml.{timestamp}.bak"
+    diff_path = diff_root / f"omp-config-diff.{timestamp}.patch"
+    if config_path.exists():
+        shutil.copy2(config_path, backup_path)
+    else:
+        backup_path.write_text("")
+    diff = "\n".join(
+        difflib.unified_diff(
+            before.splitlines(),
+            after.splitlines(),
+            fromfile=str(config_path),
+            tofile=str(config_path),
+            lineterm="",
+        )
+    )
+    diff_path.write_text(diff + "\n")
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(after)
+    return {"backup_path": str(backup_path), "diff_path": str(diff_path)}
+```
+
+- [ ] **Step 4: Implement OMP runner helpers**
+
+Create `benchmarks/omp_runner.py`:
+
+```python
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from benchmarks.config import EngineConfig, ModelConfig
+from benchmarks.omp_tasks import create_task_workspace, prompt_for_task, validate_task
+
+
+def parse_omp_json_output(output: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(output)
+    except Exception:
+        return {
+            "json_ok": False,
+            "tool_execution_count": 0,
+            "tool_names": [],
+            "final_text": output,
+        }
+    messages = payload.get("messages", [])
+    tool_names: list[str] = []
+    final_text = ""
+    for message in messages:
+        if message.get("type") in {"tool_use", "tool"} and message.get("name"):
+            tool_names.append(message["name"])
+        if message.get("type") in {"final", "assistant"} and message.get("content"):
+            final_text = message["content"]
+    if not final_text:
+        final_text = payload.get("content", "") or payload.get("text", "")
+    return {
+        "json_ok": True,
+        "tool_execution_count": len(tool_names),
+        "tool_names": tool_names,
+        "final_text": final_text,
+    }
+
+
+def run_omp_task(
+    *,
+    engine: EngineConfig,
+    model: ModelConfig,
+    task_name: str,
+    run_root: Path,
+    timeout_seconds: int,
+) -> dict[str, Any]:
+    workspace = create_task_workspace(task_name, run_root / "workspaces" / f"{engine.name}-{model.name}")
+    session_dir = run_root / "omp-sessions" / f"{engine.name}-{model.name}-{task_name}"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    command = [
+        "omp",
+        "-p",
+        "--mode=json",
+        "--session-dir",
+        str(session_dir),
+        "--model",
+        f"bench-{engine.name}/{model.name}",
+        "--thinking=low",
+        prompt_for_task(task_name),
+    ]
+    started = time.monotonic()
+    completed = subprocess.run(
+        command,
+        cwd=workspace,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout_seconds,
+    )
+    elapsed = time.monotonic() - started
+    parsed = parse_omp_json_output(completed.stdout)
+    validation = validate_task(task_name, workspace, parsed["final_text"])
+    return {
+        "engine": engine.name,
+        "model": model.name,
+        "task": task_name,
+        "command": command,
+        "workspace": str(workspace),
+        "session_dir": str(session_dir),
+        "elapsed_seconds": elapsed,
+        "exit_code": completed.returncode,
+        "stdout": completed.stdout,
+        "stderr": completed.stderr,
+        "parsed": parsed,
+        "validation": validation,
+        "ok": completed.returncode == 0 and bool(validation.get("ok")),
+    }
+```
+
+- [ ] **Step 5: Run OMP runner tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_omp_runner.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+Run:
+
+```bash
+git add benchmarks/omp_config.py benchmarks/omp_runner.py tests/test_omp_runner.py
+git commit -m "feat: configure and run omp benchmark tasks"
+```
+
+## Task 8: Report Rendering
+
+**Files:**
+- Create: `benchmarks/report.py`
+- Create: `tests/test_report.py`
+
+- [ ] **Step 1: Write failing report tests**
+
+Create `tests/test_report.py`:
+
+```python
+from pathlib import Path
+
+from benchmarks.report import render_markdown_report, write_summary
+
+
+def test_render_markdown_report_contains_core_tables():
+    markdown = render_markdown_report(
+        {
+            "run_id": "run-1",
+            "api_results": [{"engine": "rapid-mlx", "model": "qwen3.5-4b", "probe": {"name": "chat", "ok": True}}],
+            "omp_results": [{"engine": "rapid-mlx", "model": "qwen3.5-4b", "task": "read_value", "ok": True}],
+        }
+    )
+
+    assert "# Local LLM Benchmark run-1" in markdown
+    assert "Direct API Results" in markdown
+    assert "OMP Harness Results" in markdown
+
+
+def test_write_summary_creates_json_and_markdown(tmp_path: Path):
+    paths = write_summary(tmp_path, {"run_id": "run-1", "api_results": [], "omp_results": []})
+
+    assert Path(paths["json"]).is_file()
+    assert Path(paths["markdown"]).is_file()
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_report.py
+```
+
+Expected: FAIL because `benchmarks.report` does not exist.
+
+- [ ] **Step 3: Implement report rendering**
+
+Create `benchmarks/report.py`:
+
+```python
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+def _ok(value: bool) -> str:
+    return "PASS" if value else "FAIL"
+
+
+def render_markdown_report(summary: dict[str, Any]) -> str:
+    lines = [f"# Local LLM Benchmark {summary['run_id']}", ""]
+    lines += ["## Direct API Results", "", "| Engine | Model | Probe | Result | Shape | tok/s |", "|---|---|---|---|---|---|"]
+    for item in summary.get("api_results", []):
+        probe = item.get("probe", {})
+        tps = probe.get("tokens_per_second")
+        lines.append(
+            "| {engine} | {model} | {name} | {ok} | {shape} | {tps} |".format(
+                engine=item.get("engine", ""),
+                model=item.get("model", ""),
+                name=probe.get("name", ""),
+                ok=_ok(bool(probe.get("ok"))),
+                shape=probe.get("response_shape", ""),
+                tps=f"{tps:.2f}" if isinstance(tps, (int, float)) else "",
+            )
+        )
+    lines += ["", "## OMP Harness Results", "", "| Engine | Model | Task | Result | Tools |", "|---|---|---|---|---|"]
+    for item in summary.get("omp_results", []):
+        parsed = item.get("parsed", {})
+        lines.append(
+            "| {engine} | {model} | {task} | {ok} | {tools} |".format(
+                engine=item.get("engine", ""),
+                model=item.get("model", ""),
+                task=item.get("task", ""),
+                ok=_ok(bool(item.get("ok"))),
+                tools=", ".join(parsed.get("tool_names", [])),
+            )
+        )
+    lines += ["", "## Recommendation Input", "", "Use this report to select the engine for the Qwen3.6-27B trial."]
+    return "\n".join(lines) + "\n"
+
+
+def write_summary(report_root: Path, summary: dict[str, Any]) -> dict[str, str]:
+    summary_dir = report_root / "summary"
+    summary_dir.mkdir(parents=True, exist_ok=True)
+    run_id = summary["run_id"]
+    json_path = summary_dir / f"{run_id}.json"
+    markdown_path = summary_dir / f"{run_id}.md"
+    json_path.write_text(json.dumps(summary, indent=2, sort_keys=True))
+    markdown_path.write_text(render_markdown_report(summary))
+    return {"json": str(json_path), "markdown": str(markdown_path)}
+```
+
+- [ ] **Step 4: Run report tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_report.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Run:
+
+```bash
+git add benchmarks/report.py tests/test_report.py
+git commit -m "feat: render benchmark reports"
+```
+
+## Task 9: Benchmark Orchestrator
+
+**Files:**
+- Create: `benchmarks/run_bench.py`
+- Create: `tests/test_run_bench.py`
+
+- [ ] **Step 1: Write failing orchestrator tests**
+
+Create `tests/test_run_bench.py`:
+
+```python
+from benchmarks.run_bench import build_run_id, filter_pairs
+from benchmarks.config import load_benchmark_config
+from pathlib import Path
+
+
+def test_build_run_id_has_prefix():
+    assert build_run_id().startswith("local-llm-")
+
+
+def test_filter_pairs_by_model():
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pairs = filter_pairs(config.engine_model_pairs(), model_filter="qwen3.5-4b")
+    assert len(pairs) == 3
+    assert {pair.model.name for pair in pairs} == {"qwen3.5-4b"}
+```
+
+- [ ] **Step 2: Run tests and verify they fail**
+
+Run:
+
+```bash
+mise run test -- tests/test_run_bench.py
+```
+
+Expected: FAIL because `benchmarks.run_bench` does not exist.
+
+- [ ] **Step 3: Implement orchestrator**
+
+Create `benchmarks/run_bench.py`:
+
+```python
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from benchmarks.config import BenchmarkConfig, EngineModelPair, load_benchmark_config
+from benchmarks.omp_config import patch_omp_config
+from benchmarks.omp_runner import run_omp_task
+from benchmarks.omp_tasks import TASK_NAMES
+from benchmarks.openai_probe import run_chat_probe, run_tool_shape_probe
+from benchmarks.processes import start_process, wait_for_http
+from benchmarks.report import write_summary
+
+
+def build_run_id() -> str:
+    return "local-llm-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def filter_pairs(pairs: list[EngineModelPair], model_filter: str | None) -> list[EngineModelPair]:
+    if not model_filter:
+        return pairs
+    return [pair for pair in pairs if pair.model.name == model_filter]
+
+
+def benchmark_environment() -> dict[str, str]:
+    keys = ["PROJECT_ROOT", "HF_HOME", "HF_HUB_CACHE", "LLAMA_CACHE"]
+    return {key: os.environ.get(key, "") for key in keys}
+
+
+def run_direct_api_probes(config: BenchmarkConfig, pair: EngineModelPair, base_url: str) -> list[dict[str, Any]]:
+    defaults = config.request_defaults
+    probes = [
+        run_chat_probe(
+            base_url=base_url,
+            model=pair.served_model,
+            defaults=defaults,
+            name="chat_short",
+            prompt="Answer with exactly: local benchmark ready",
+        ).to_dict(),
+        run_chat_probe(
+            base_url=base_url,
+            model=pair.served_model,
+            defaults=defaults,
+            name="chat_stream",
+            prompt="Count from one to ten.",
+            stream=True,
+        ).to_dict(),
+        run_chat_probe(
+            base_url=base_url,
+            model=pair.served_model,
+            defaults=defaults,
+            name="throughput_short",
+            prompt="Write a concise paragraph about local inference benchmarking.",
+        ).to_dict(),
+        run_tool_shape_probe(base_url=base_url, model=pair.served_model, defaults=defaults).to_dict(),
+    ]
+    return probes
+
+
+def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> dict[str, Any]:
+    engine = pair.engine
+    model = pair.model
+    log_path = run_root / "logs" / f"{engine.name}-{model.name}.log"
+    command = engine.command(host=config.host, model=model)
+    managed = start_process(
+        name=f"{engine.name}-{model.name}",
+        command=command,
+        log_path=log_path,
+        cwd=Path.cwd(),
+        env=os.environ,
+    )
+    health = wait_for_http(f"http://{config.host}:{engine.port}/v1/models", config.request_defaults.timeout_seconds)
+    api_results: list[dict[str, Any]] = []
+    omp_results: list[dict[str, Any]] = []
+    cleanup: dict[str, object]
+    try:
+        if health["ok"]:
+            base_url = f"http://{config.host}:{engine.port}/v1"
+            api_results = [
+                {"engine": engine.name, "model": model.name, "probe": probe}
+                for probe in run_direct_api_probes(config, pair, base_url)
+            ]
+            patch_omp_config(entries=[(engine, model, base_url)])
+            for task_name in TASK_NAMES:
+                omp_results.append(
+                    run_omp_task(
+                        engine=engine,
+                        model=model,
+                        task_name=task_name,
+                        run_root=run_root,
+                        timeout_seconds=1800,
+                    )
+                )
+    finally:
+        cleanup = managed.stop()
+    return {
+        "engine": engine.name,
+        "model": model.name,
+        "command": command,
+        "health": health,
+        "api_results": api_results,
+        "omp_results": omp_results,
+        "cleanup": cleanup,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--model-filter", type=str)
+    args = parser.parse_args(argv)
+    config = load_benchmark_config(args.config)
+    run_id = build_run_id()
+    run_root = config.report_root / "raw" / run_id
+    run_root.mkdir(parents=True, exist_ok=True)
+    pair_results = []
+    api_results = []
+    omp_results = []
+    for pair in filter_pairs(config.engine_model_pairs(), args.model_filter):
+        result = run_pair(config, pair, run_root)
+        pair_results.append(result)
+        api_results.extend(result["api_results"])
+        omp_results.extend(result["omp_results"])
+        (run_root / f"{pair.engine.name}-{pair.model.name}.json").write_text(json.dumps(result, indent=2, sort_keys=True))
+    write_summary(
+        config.report_root,
+        {
+            "run_id": run_id,
+            "environment": benchmark_environment(),
+            "pairs": pair_results,
+            "api_results": api_results,
+            "omp_results": omp_results,
+        },
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+- [ ] **Step 4: Run orchestrator tests**
+
+Run:
+
+```bash
+mise run test -- tests/test_run_bench.py
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Run the full unit suite**
+
+Run:
+
+```bash
+mise run test
+```
+
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+Run:
+
+```bash
+git add benchmarks/run_bench.py tests/test_run_bench.py
+git commit -m "feat: orchestrate local llm benchmarks"
+```
+
+## Task 10: Engine Installation And First 4B Benchmark Run
+
+**Files:**
+- Modify: `docs/superpowers/plans/2026-05-03-local-llm-benchmark-harness.md` only through checklist updates during execution.
+- Generated: `.venvs/`, `.cache/`, `models/`, `reports/`, `backups/`
+
+- [ ] **Step 1: Install Python engine venvs through mise**
+
+Run:
+
+```bash
+mise run install-engines
+```
+
+Expected: `.venvs/vllm-mlx/bin/vllm-mlx` and `.venvs/rapid-mlx/bin/rapid-mlx` exist.
+
+- [ ] **Step 2: Verify llama.cpp server is available**
+
+Run:
+
+```bash
+llama-server --version
+```
+
+Expected: prints llama.cpp version and Metal backend information.
+
+- [ ] **Step 3: Download GGUF model files into repo-local paths**
+
+Run:
+
+```bash
+mkdir -p models/gguf/unsloth--Qwen3.5-4B-GGUF models/gguf/unsloth--Qwen3.5-9B-GGUF
+curl -L --fail --output models/gguf/unsloth--Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_1.gguf https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_1.gguf
+curl -L --fail --output models/gguf/unsloth--Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_0.gguf https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_0.gguf
+```
+
+Expected: both GGUF files exist under `models/gguf`.
+
+- [ ] **Step 4: Run 4B benchmark matrix**
+
+Run:
+
+```bash
+mise run bench-fast
+```
+
+Expected: report files appear under `reports/benchmarks/summary/`, and every installable engine records either successful results or a clear failure.
+
+- [ ] **Step 5: Inspect the Markdown report**
+
+Run:
+
+```bash
+ls -t reports/benchmarks/summary/*.md | head -1
+```
+
+Open the newest file and confirm it includes direct API results, OMP task results, tool metrics, and Snake game validator output.
+
+- [ ] **Step 6: Commit code only**
+
+Run:
+
+```bash
+git status --short
+git add mise.toml pyproject.toml .gitignore configs benchmarks tests docs/superpowers/plans/2026-05-03-local-llm-benchmark-harness.md
+git commit -m "feat: run first local llm benchmark"
+```
+
+Expected: source files and config changes commit; generated model/cache/report directories stay untracked.
+
+## Task 11: Full 4B/9B Benchmark And Recommendation
+
+**Files:**
+- Generated: `reports/benchmarks/summary/<run-id>.json`
+- Generated: `reports/benchmarks/summary/<run-id>.md`
+
+- [ ] **Step 1: Run full matrix**
+
+Run:
+
+```bash
+mise run bench
+```
+
+Expected: all six engine/model pairs attempt direct API and OMP runs sequentially.
+
+- [ ] **Step 2: Summarize the newest report**
+
+Run:
+
+```bash
+ls -t reports/benchmarks/summary/*.md | head -1
+```
+
+Expected: command prints the newest Markdown report path.
+
+- [ ] **Step 3: Check OMP config backup and diff**
+
+Run:
+
+```bash
+ls -t backups/omp/config.yml.*.bak | head -1
+ls -t reports/benchmarks/omp-config-diff.*.patch | head -1
+```
+
+Expected: both commands print at least one file path.
+
+- [ ] **Step 4: Write recommendation summary in final response**
+
+Use the newest Markdown report to identify:
+
+```text
+best_direct_api_engine=<engine-name>
+best_omp_success_engine=<engine-name>
+best_tool_call_shape_engine=<engine-name>
+recommended_qwen3.6_27b_engine=<engine-name>
+```
+
+Expected: final response names the winning engine for the next Qwen3.6-27B trial and links to the report file.
+
+## Self-Review Checklist
+
+- Spec coverage: The plan covers isolated installs, repo-local caches, vllm-mlx, rapid-mlx, llama.cpp, direct API probes, OMP runs, tool-call tracking, Snake game validation, reporting, OMP config backup/diff, and benchmark execution.
+- Marker scan: No incomplete implementation steps remain.
+- Type consistency: `EngineConfig`, `ModelConfig`, `EngineModelPair`, `RequestDefaults`, and task result dictionaries use the same field names across config, runner, report, and tests.
