@@ -52,7 +52,7 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
-def create_proxy_app(target_base_url: str, trace_path: Path) -> FastAPI:
+def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
     app = FastAPI()
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
