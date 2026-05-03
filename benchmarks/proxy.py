@@ -4,6 +4,7 @@ import json
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -70,7 +71,7 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
         started = time.monotonic()
         body = await request.body()
         request_json = _decode_json_body(body)
-        target_url = f"{target_base_url.rstrip('/')}/{path}"
+        target_url = _join_target_url(target_base_url, path)
         request_headers = dict(request.headers)
 
         upstream_args = {
@@ -136,6 +137,23 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
         )
 
     return app
+
+
+def _join_target_url(target_base_url: str, path: str) -> str:
+    parsed = urlsplit(target_base_url.rstrip("/"))
+    base_path = parsed.path.rstrip("/")
+    request_path = f"/{path.lstrip('/')}"
+    if base_path and _path_has_prefix(request_path, base_path):
+        target_path = request_path
+    elif base_path:
+        target_path = f"{base_path}/{path.lstrip('/')}"
+    else:
+        target_path = request_path
+    return urlunsplit((parsed.scheme, parsed.netloc, target_path, "", ""))
+
+
+def _path_has_prefix(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(f"{prefix}/")
 
 
 def _decode_json_body(body: bytes) -> dict[str, Any] | None:

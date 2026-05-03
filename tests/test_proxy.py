@@ -105,10 +105,36 @@ def test_proxy_decodes_encoded_upstream_body_when_stripping_content_encoding(mon
     assert trace["response_metrics"]["assistant_tool_calls"] == 1
 
 
+def test_proxy_does_not_duplicate_matching_base_path_prefix(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    fake_client = _FakeAsyncClient(_FakeResponse([b'{"data":[]}']))
+    app = create_proxy_app(target_base_url="http://upstream.test/v1", trace_path=trace_path)
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: fake_client)
+
+    response = TestClient(app).get("/v1/models", params={"limit": "1"})
+
+    assert response.status_code == 200
+    assert fake_client.stream_kwargs["url"] == "http://upstream.test/v1/models"
+    assert fake_client.stream_kwargs["params"]["limit"] == "1"
+
+
+def test_proxy_preserves_request_path_when_base_has_no_path(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    fake_client = _FakeAsyncClient(_FakeResponse([b'{"data":[]}']))
+    app = create_proxy_app(target_base_url="http://upstream.test", trace_path=trace_path)
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: fake_client)
+
+    response = TestClient(app).get("/v1/models")
+
+    assert response.status_code == 200
+    assert fake_client.stream_kwargs["url"] == "http://upstream.test/v1/models"
+
+
 class _FakeAsyncClient:
     def __init__(self, response):
         self.response = response
         self.used_stream = False
+        self.stream_kwargs = None
 
     async def __aenter__(self):
         return self
@@ -121,6 +147,7 @@ class _FakeAsyncClient:
 
     def stream(self, *args, **kwargs):
         self.used_stream = True
+        self.stream_kwargs = kwargs
         return _FakeStreamContext(self.response)
 
 
