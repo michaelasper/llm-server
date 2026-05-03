@@ -12,13 +12,14 @@ from benchmarks.config import EngineConfig, ModelConfig
 
 
 OMP_CONFIG_PATH = Path.home() / ".omp" / "agent" / "config.yml"
+OMP_MODELS_PATH = Path.home() / ".omp" / "agent" / "models.yml"
 
 
 def build_provider_config(engine: EngineConfig, model: ModelConfig, base_url: str) -> dict[str, Any]:
     return {
         "baseUrl": base_url,
         "api": "openai-completions",
-        "apiKey": "not-needed",
+        "auth": "none",
         "compat": {
             "supportsDeveloperRole": False,
             "supportsReasoningEffort": False,
@@ -40,21 +41,23 @@ def patch_omp_config(
     *,
     entries: list[tuple[EngineConfig, ModelConfig, str]],
     config_path: Path = OMP_CONFIG_PATH,
+    models_path: Path = OMP_MODELS_PATH,
     backup_root: Path = Path("backups/omp"),
     diff_root: Path = Path("reports/benchmarks"),
 ) -> dict[str, str]:
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    before = config_path.read_text() if config_path.exists() else ""
-    data = yaml.safe_load(before) if before.strip() else {}
-    if not isinstance(data, dict):
-        data = {}
+    before_config = config_path.read_text() if config_path.exists() else ""
+    before_models = models_path.read_text() if models_path.exists() else ""
+    config_data = _load_yaml_mapping(before_config)
+    models_data = _load_yaml_mapping(before_models)
 
-    providers = _mapping_setting(data, "providers")
-    enabled = _list_setting(data, "enabledModels")
-    order = _list_setting(data, "modelProviderOrder")
+    providers = _mapping_setting(models_data, "providers")
+    enabled = _list_setting(config_data, "enabledModels")
+    order = _list_setting(config_data, "modelProviderOrder")
 
     for engine, model, base_url in entries:
         provider_name = f"bench-{engine.name}"
+        _remove_stale_settings_provider(config_data, provider_name)
         providers[provider_name] = _merge_provider_model(
             existing=providers.get(provider_name),
             provider=build_provider_config(engine, model, base_url),
@@ -64,21 +67,53 @@ def patch_omp_config(
         enabled[:] = _dedupe([*enabled, enabled_model])
         order[:] = _dedupe([*order, provider_name])
 
-    after = yaml.safe_dump(data, sort_keys=False)
+    after_config = yaml.safe_dump(config_data, sort_keys=False)
+    after_models = yaml.safe_dump(models_data, sort_keys=False)
     backup_root.mkdir(parents=True, exist_ok=True)
     diff_root.mkdir(parents=True, exist_ok=True)
-    backup_path = backup_root / f"config.yml.{timestamp}.bak"
-    diff_path = diff_root / f"omp-config-diff.{timestamp}.patch"
+    config_backup_path = backup_root / f"config.yml.{timestamp}.bak"
+    models_backup_path = backup_root / f"models.yml.{timestamp}.bak"
+    config_diff_path = diff_root / f"omp-config-diff.{timestamp}.patch"
+    models_diff_path = diff_root / f"omp-models-diff.{timestamp}.patch"
 
-    if config_path.exists():
-        shutil.copy2(config_path, backup_path)
-    else:
-        backup_path.write_text("")
-    diff_path.write_text(_unified_diff(before, after, config_path))
+    _backup_file(config_path, config_backup_path)
+    _backup_file(models_path, models_backup_path)
+    config_diff_path.write_text(_unified_diff(before_config, after_config, config_path))
+    models_diff_path.write_text(_unified_diff(before_models, after_models, models_path))
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(after)
-    return {"backup_path": str(backup_path), "diff_path": str(diff_path)}
+    models_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(after_config)
+    models_path.write_text(after_models)
+    return {
+        "backup_path": str(config_backup_path),
+        "diff_path": str(config_diff_path),
+        "config_backup_path": str(config_backup_path),
+        "models_backup_path": str(models_backup_path),
+        "config_diff_path": str(config_diff_path),
+        "models_diff_path": str(models_diff_path),
+    }
+
+
+def _load_yaml_mapping(text: str) -> dict[str, Any]:
+    data = yaml.safe_load(text) if text.strip() else {}
+    return data if isinstance(data, dict) else {}
+
+
+def _backup_file(source: Path, destination: Path) -> None:
+    if source.exists():
+        shutil.copy2(source, destination)
+    else:
+        destination.write_text("")
+
+
+def _remove_stale_settings_provider(data: dict[str, Any], provider_name: str) -> None:
+    providers = data.get("providers")
+    if not isinstance(providers, dict):
+        return
+    providers.pop(provider_name, None)
+    if not providers:
+        data.pop("providers", None)
 
 
 def _mapping_setting(data: dict[str, Any], key: str) -> dict[str, Any]:

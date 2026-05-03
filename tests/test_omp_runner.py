@@ -83,15 +83,27 @@ def test_parse_omp_json_output_dedupes_paired_tool_lifecycle_events():
 
 def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff(tmp_path: Path):
     config_path = tmp_path / "config.yml"
+    models_path = tmp_path / "models.yml"
     backup_root = tmp_path / "backups"
     diff_root = tmp_path / "diffs"
     config_path.write_text(
         yaml.safe_dump(
             {
                 "theme": "existing",
-                "providers": {"openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"}},
+                "providers": {
+                    "openaiWebsockets": "on",
+                    "bench-bench-engine": {"baseUrl": "http://stale.local/v1"},
+                },
                 "enabledModels": ["openai/gpt-4.1"],
                 "modelProviderOrder": ["openai"],
+            },
+            sort_keys=False,
+        )
+    )
+    models_path.write_text(
+        yaml.safe_dump(
+            {
+                "providers": {"openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"}},
             },
             sort_keys=False,
         )
@@ -102,31 +114,45 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
     result = patch_omp_config(
         entries=[(engine, model, "http://127.0.0.1:8211/v1")],
         config_path=config_path,
+        models_path=models_path,
         backup_root=backup_root,
         diff_root=diff_root,
     )
 
     patched = yaml.safe_load(config_path.read_text())
+    patched_models = yaml.safe_load(models_path.read_text())
     assert patched["theme"] == "existing"
-    assert patched["providers"]["openai"]["api"] == "openai-chat"
-    assert patched["providers"]["bench-bench-engine"]["baseUrl"] == "http://127.0.0.1:8211/v1"
+    assert patched["providers"] == {"openaiWebsockets": "on"}
+    assert patched_models["providers"]["openai"]["api"] == "openai-chat"
+    assert patched_models["providers"]["bench-bench-engine"]["baseUrl"] == "http://127.0.0.1:8211/v1"
     assert "openai/gpt-4.1" in patched["enabledModels"]
     assert "bench-bench-engine/qwen3.5-4b" in patched["enabledModels"]
     assert patched["modelProviderOrder"] == ["openai", "bench-bench-engine"]
-    assert Path(result["backup_path"]).read_text() == yaml.safe_dump(
+    assert Path(result["config_backup_path"]).read_text() == yaml.safe_dump(
         {
             "theme": "existing",
-            "providers": {"openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"}},
+            "providers": {
+                "openaiWebsockets": "on",
+                "bench-bench-engine": {"baseUrl": "http://stale.local/v1"},
+            },
             "enabledModels": ["openai/gpt-4.1"],
             "modelProviderOrder": ["openai"],
         },
         sort_keys=False,
     )
-    assert "+  bench-bench-engine:" in Path(result["diff_path"]).read_text()
+    assert Path(result["models_backup_path"]).read_text() == yaml.safe_dump(
+        {
+            "providers": {"openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"}},
+        },
+        sort_keys=False,
+    )
+    assert "+  bench-bench-engine:" in Path(result["models_diff_path"]).read_text()
+    assert "+- bench-bench-engine/qwen3.5-4b" in Path(result["config_diff_path"]).read_text()
 
 
 def test_patch_omp_config_upserts_models_for_existing_bench_provider(tmp_path: Path):
     config_path = tmp_path / "config.yml"
+    models_path = tmp_path / "models.yml"
     backup_root = tmp_path / "backups"
     diff_root = tmp_path / "diffs"
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
@@ -136,18 +162,21 @@ def test_patch_omp_config_upserts_models_for_existing_bench_provider(tmp_path: P
     patch_omp_config(
         entries=[(engine, small, "http://127.0.0.1:8211/v1")],
         config_path=config_path,
+        models_path=models_path,
         backup_root=backup_root,
         diff_root=diff_root,
     )
     patch_omp_config(
         entries=[(engine, large, "http://127.0.0.1:8211/v1")],
         config_path=config_path,
+        models_path=models_path,
         backup_root=backup_root,
         diff_root=diff_root,
     )
 
     patched = yaml.safe_load(config_path.read_text())
-    provider = patched["providers"]["bench-bench-engine"]
+    patched_models = yaml.safe_load(models_path.read_text())
+    provider = patched_models["providers"]["bench-bench-engine"]
     assert [model["id"] for model in provider["models"]] == ["qwen3.5-4b", "qwen3.5-9b"]
     assert patched["enabledModels"].count("bench-bench-engine/qwen3.5-4b") == 1
     assert patched["enabledModels"].count("bench-bench-engine/qwen3.5-9b") == 1
@@ -156,6 +185,7 @@ def test_patch_omp_config_upserts_models_for_existing_bench_provider(tmp_path: P
 
 def test_patch_omp_config_uses_unique_backup_and_diff_paths_for_rapid_calls(tmp_path: Path):
     config_path = tmp_path / "config.yml"
+    models_path = tmp_path / "models.yml"
     backup_root = tmp_path / "backups"
     diff_root = tmp_path / "diffs"
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
@@ -164,22 +194,30 @@ def test_patch_omp_config_uses_unique_backup_and_diff_paths_for_rapid_calls(tmp_
     first = patch_omp_config(
         entries=[(engine, model, "http://127.0.0.1:8211/v1")],
         config_path=config_path,
+        models_path=models_path,
         backup_root=backup_root,
         diff_root=diff_root,
     )
     second = patch_omp_config(
         entries=[(engine, model, "http://127.0.0.1:8211/v1")],
         config_path=config_path,
+        models_path=models_path,
         backup_root=backup_root,
         diff_root=diff_root,
     )
 
-    assert first["backup_path"] != second["backup_path"]
-    assert first["diff_path"] != second["diff_path"]
-    assert Path(first["backup_path"]).exists()
-    assert Path(second["backup_path"]).exists()
-    assert Path(first["diff_path"]).exists()
-    assert Path(second["diff_path"]).exists()
+    assert first["config_backup_path"] != second["config_backup_path"]
+    assert first["models_backup_path"] != second["models_backup_path"]
+    assert first["config_diff_path"] != second["config_diff_path"]
+    assert first["models_diff_path"] != second["models_diff_path"]
+    assert Path(first["config_backup_path"]).exists()
+    assert Path(second["config_backup_path"]).exists()
+    assert Path(first["models_backup_path"]).exists()
+    assert Path(second["models_backup_path"]).exists()
+    assert Path(first["config_diff_path"]).exists()
+    assert Path(second["config_diff_path"]).exists()
+    assert Path(first["models_diff_path"]).exists()
+    assert Path(second["models_diff_path"]).exists()
 
 
 def test_parse_omp_json_output_handles_plain_text():
