@@ -110,7 +110,7 @@ def _format_number(value: Any) -> str:
 def _cell(value: Any) -> str:
     if value is None:
         return ""
-    return str(value).replace("|", "\\|").replace("\n", " ")
+    return " ".join(str(value).splitlines()).replace("|", "\\|")
 
 
 def _snake_result(item: dict[str, Any]) -> str:
@@ -123,7 +123,7 @@ def _snake_result(item: dict[str, Any]) -> str:
         return "PASS"
     missing = validation.get("missing_files")
     if isinstance(missing, list) and missing:
-        return f"FAIL missing {', '.join(str(name) for name in missing)}"
+        return _cell(f"FAIL missing {', '.join(str(name) for name in missing)}")
     signals = validation.get("js_signals")
     if isinstance(signals, dict):
         failed = [name for name, ok in signals.items() if not ok]

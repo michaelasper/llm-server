@@ -28,3 +28,26 @@ def test_write_summary_creates_json_and_markdown(tmp_path: Path):
 
     assert Path(paths["json"]).is_file()
     assert Path(paths["markdown"]).is_file()
+
+
+def test_snake_missing_files_are_escaped_in_markdown_cell():
+    markdown = render_markdown_report(
+        {
+            "run_id": "run-1",
+            "api_results": [],
+            "omp_results": [
+                {
+                    "engine": "rapid-mlx",
+                    "model": "qwen3.5-4b",
+                    "task": "snake_game",
+                    "ok": False,
+                    "validation": {"ok": False, "missing_files": ["bad|name.js", "line\r\nbreak.css"]},
+                }
+            ],
+        }
+    )
+
+    assert "FAIL missing bad\\|name.js, line break.css" in markdown
+    assert "bad|name.js" not in markdown
+    assert "line\r" not in markdown
+    assert "line\nbreak.css" not in markdown
