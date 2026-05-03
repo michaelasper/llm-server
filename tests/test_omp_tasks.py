@@ -39,3 +39,13 @@ def test_fix_test_validator_rejects_non_static_solution(tmp_path: Path):
     result = validate_task("fix_test", workspace, "pytest passed.")
     assert result["ok"] is False
     assert result["static_ok"] is False
+
+
+def test_fix_test_validator_rejects_unexpected_python_file(tmp_path: Path):
+    workspace = create_task_workspace("fix_test", tmp_path)
+    (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
+    (workspace / "helper.py").write_text("def add(a, b):\n    return a + b\n")
+    result = validate_task("fix_test", workspace, "pytest passed.")
+    assert result["ok"] is False
+    assert result["static_ok"] is False
+    assert result["unexpected_python_files"] == ["helper.py"]
