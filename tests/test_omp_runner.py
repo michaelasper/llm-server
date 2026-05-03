@@ -94,7 +94,7 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
                     "openaiWebsockets": "on",
                     "bench-bench-engine": {"baseUrl": "http://stale.local/v1"},
                 },
-                "enabledModels": ["openai/gpt-4.1"],
+                "enabledModels": ["openai/gpt-4.1", "bench-bench-engine/qwen3.5-4b"],
                 "modelProviderOrder": ["openai"],
             },
             sort_keys=False,
@@ -103,7 +103,15 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
     models_path.write_text(
         yaml.safe_dump(
             {
-                "providers": {"openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"}},
+                "providers": {
+                    "openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"},
+                    "bench-bench-engine": {
+                        "baseUrl": "http://stale.local/v1",
+                        "api": "openai-completions",
+                        "auth": "none",
+                        "models": [{"id": "qwen3.5-4b"}],
+                    },
+                },
             },
             sort_keys=False,
         )
@@ -125,8 +133,12 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
     assert patched["providers"] == {"openaiWebsockets": "on"}
     assert patched_models["providers"]["openai"]["api"] == "openai-chat"
     assert patched_models["providers"]["bench-bench-engine"]["baseUrl"] == "http://127.0.0.1:8211/v1"
+    assert [model["id"] for model in patched_models["providers"]["bench-bench-engine"]["models"]] == [
+        "bench-engine-qwen3.5-4b"
+    ]
     assert "openai/gpt-4.1" in patched["enabledModels"]
     assert "bench-bench-engine/bench-engine-qwen3.5-4b" in patched["enabledModels"]
+    assert "bench-bench-engine/qwen3.5-4b" not in patched["enabledModels"]
     assert patched["modelProviderOrder"] == ["openai", "bench-bench-engine"]
     assert Path(result["config_backup_path"]).read_text() == yaml.safe_dump(
         {
@@ -135,18 +147,28 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
                 "openaiWebsockets": "on",
                 "bench-bench-engine": {"baseUrl": "http://stale.local/v1"},
             },
-            "enabledModels": ["openai/gpt-4.1"],
+            "enabledModels": ["openai/gpt-4.1", "bench-bench-engine/qwen3.5-4b"],
             "modelProviderOrder": ["openai"],
         },
         sort_keys=False,
     )
     assert Path(result["models_backup_path"]).read_text() == yaml.safe_dump(
         {
-            "providers": {"openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"}},
+            "providers": {
+                "openai": {"api": "openai-chat", "baseUrl": "https://api.openai.com/v1"},
+                "bench-bench-engine": {
+                    "baseUrl": "http://stale.local/v1",
+                    "api": "openai-completions",
+                    "auth": "none",
+                    "models": [{"id": "qwen3.5-4b"}],
+                },
+            },
         },
         sort_keys=False,
     )
-    assert "+  bench-bench-engine:" in Path(result["models_diff_path"]).read_text()
+    models_diff = Path(result["models_diff_path"]).read_text()
+    assert "-    - id: qwen3.5-4b" in models_diff
+    assert "+    - id: bench-engine-qwen3.5-4b" in models_diff
     assert "+- bench-bench-engine/bench-engine-qwen3.5-4b" in Path(result["config_diff_path"]).read_text()
 
 

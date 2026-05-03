@@ -58,14 +58,17 @@ def patch_omp_config(
 
     for engine, model, base_url in entries:
         provider_name = f"bench-{engine.name}"
+        served_model = engine.served_model_name(model)
         _remove_stale_settings_provider(config_data, provider_name)
+        _remove_legacy_short_model(providers.get(provider_name), model.name)
         providers[provider_name] = _merge_provider_model(
             existing=providers.get(provider_name),
             provider=build_provider_config(engine, model, base_url),
         )
 
-        enabled_model = f"{provider_name}/{engine.served_model_name(model)}"
-        enabled[:] = _dedupe([*enabled, enabled_model])
+        enabled_model = f"{provider_name}/{served_model}"
+        legacy_enabled_model = f"{provider_name}/{model.name}"
+        enabled[:] = _dedupe([item for item in [*enabled, enabled_model] if item != legacy_enabled_model])
         order[:] = _dedupe([*order, provider_name])
 
     after_config = yaml.safe_dump(config_data, sort_keys=False)
@@ -115,6 +118,17 @@ def _remove_stale_settings_provider(data: dict[str, Any], provider_name: str) ->
     providers.pop(provider_name, None)
     if not providers:
         data.pop("providers", None)
+
+
+def _remove_legacy_short_model(provider: Any, legacy_model_id: str) -> None:
+    if not isinstance(provider, dict):
+        return
+    models = provider.get("models")
+    if not isinstance(models, list):
+        return
+    provider["models"] = [
+        model for model in models if not (isinstance(model, dict) and model.get("id") == legacy_model_id)
+    ]
 
 
 def _mapping_setting(data: dict[str, Any], key: str) -> dict[str, Any]:
