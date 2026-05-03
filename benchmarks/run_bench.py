@@ -35,16 +35,22 @@ def benchmark_environment() -> dict[str, str]:
     return {key: os.environ.get(key, "") for key in keys}
 
 
-def engine_environment(base_env: Mapping[str, str]) -> dict[str, str]:
+def engine_environment(base_env: Mapping[str, str], cache_namespace: str) -> dict[str, str]:
     env = dict(base_env)
     project_root = Path(env.get("PROJECT_ROOT") or Path.cwd())
     cache_root = project_root / ".cache"
-    env["HOME"] = str(cache_root / "engine-home")
-    env["XDG_CACHE_HOME"] = str(cache_root)
+    engine_cache_root = cache_root / "engines" / _safe_cache_namespace(cache_namespace)
+    env["HOME"] = str(engine_cache_root / "home")
+    env["XDG_CACHE_HOME"] = str(engine_cache_root / "xdg")
     env["HF_HOME"] = str(cache_root / "huggingface")
     env["HF_HUB_CACHE"] = str(cache_root / "huggingface" / "hub")
-    env["LLAMA_CACHE"] = str(cache_root / "llama.cpp")
+    env["LLAMA_CACHE"] = str(engine_cache_root / "llama.cpp")
     return env
+
+
+def _safe_cache_namespace(value: str) -> str:
+    safe = "".join(character if character.isalnum() or character in "._-" else "_" for character in value)
+    return safe.strip("._-") or "engine"
 
 
 def run_direct_api_probes(config: BenchmarkConfig, pair: EngineModelPair, base_url: str) -> list[dict[str, Any]]:
@@ -99,7 +105,7 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
                 command=command,
                 log_path=run_root / "logs" / f"{pair_name}.log",
                 cwd=Path.cwd(),
-                env=engine_environment(os.environ),
+                env=engine_environment(os.environ, pair_name),
             )
         )
         health = wait_for_http(

@@ -25,14 +25,30 @@ def test_engine_environment_keeps_engine_cache_repo_local(tmp_path):
         "LLAMA_CACHE": "/Users/example/.cache/llama.cpp",
     }
 
-    env = engine_environment(base_env)
+    env = engine_environment(base_env, "vllm-mlx-qwen3.5-4b")
 
-    assert env["HOME"] == str(tmp_path / ".cache" / "engine-home")
-    assert env["XDG_CACHE_HOME"] == str(tmp_path / ".cache")
+    assert env["HOME"] == str(tmp_path / ".cache" / "engines" / "vllm-mlx-qwen3.5-4b" / "home")
+    assert env["XDG_CACHE_HOME"] == str(tmp_path / ".cache" / "engines" / "vllm-mlx-qwen3.5-4b" / "xdg")
     assert env["HF_HOME"] == str(tmp_path / ".cache" / "huggingface")
     assert env["HF_HUB_CACHE"] == str(tmp_path / ".cache" / "huggingface" / "hub")
-    assert env["LLAMA_CACHE"] == str(tmp_path / ".cache" / "llama.cpp")
+    assert env["LLAMA_CACHE"] == str(tmp_path / ".cache" / "engines" / "vllm-mlx-qwen3.5-4b" / "llama.cpp")
     assert base_env["HOME"] == "/Users/example"
+
+
+def test_engine_environment_isolates_runtime_cache_by_namespace(tmp_path):
+    base_env = {"HOME": "/Users/example", "PROJECT_ROOT": str(tmp_path)}
+
+    first = engine_environment(base_env, "vllm-mlx-qwen3.5-4b")
+    second = engine_environment(base_env, "rapid-mlx-qwen3.5-4b")
+
+    assert first["HOME"] == str(tmp_path / ".cache" / "engines" / "vllm-mlx-qwen3.5-4b" / "home")
+    assert first["XDG_CACHE_HOME"] == str(tmp_path / ".cache" / "engines" / "vllm-mlx-qwen3.5-4b" / "xdg")
+    assert first["LLAMA_CACHE"] == str(tmp_path / ".cache" / "engines" / "vllm-mlx-qwen3.5-4b" / "llama.cpp")
+    assert second["HOME"] == str(tmp_path / ".cache" / "engines" / "rapid-mlx-qwen3.5-4b" / "home")
+    assert second["XDG_CACHE_HOME"] == str(tmp_path / ".cache" / "engines" / "rapid-mlx-qwen3.5-4b" / "xdg")
+    assert second["LLAMA_CACHE"] == str(tmp_path / ".cache" / "engines" / "rapid-mlx-qwen3.5-4b" / "llama.cpp")
+    assert first["HF_HOME"] == second["HF_HOME"] == str(tmp_path / ".cache" / "huggingface")
+    assert first["HF_HUB_CACHE"] == second["HF_HUB_CACHE"] == str(tmp_path / ".cache" / "huggingface" / "hub")
 
 
 def test_run_pair_records_startup_failure_and_cleans_engine(monkeypatch, tmp_path):
@@ -136,6 +152,7 @@ def test_run_pair_uses_proxy_for_omp_and_cleans_both_processes(monkeypatch, tmp_
 
     assert result["ok"] is True
     assert len(start_calls) == 2
+    assert start_calls[0]["env"]["HOME"].endswith(f".cache/engines/{pair.engine.name}-{pair.model.name}/home")
     assert start_calls[1]["name"] == f"proxy-{pair.engine.name}-{pair.model.name}"
     assert patch_calls[0]["entries"][0][2] == f"http://{config.host}:{pair.engine.proxy_port}/v1"
     assert result["omp_results"][0]["task"] == "read_value"
