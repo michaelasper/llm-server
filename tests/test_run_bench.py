@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from benchmarks.config import load_benchmark_config
-from benchmarks.run_bench import build_run_id, filter_pairs, main, run_pair
+from benchmarks.run_bench import build_run_id, engine_environment, filter_pairs, main, run_pair
 
 
 def test_build_run_id_has_prefix():
@@ -14,6 +14,17 @@ def test_filter_pairs_by_model():
     pairs = filter_pairs(config.engine_model_pairs(), model_filter="qwen3.5-4b")
     assert len(pairs) == 3
     assert {pair.model.name for pair in pairs} == {"qwen3.5-4b"}
+
+
+def test_engine_environment_keeps_engine_cache_repo_local(tmp_path):
+    base_env = {"HOME": "/Users/example", "PROJECT_ROOT": str(tmp_path), "HF_HOME": "existing"}
+
+    env = engine_environment(base_env)
+
+    assert env["HOME"] == str(tmp_path / ".cache" / "engine-home")
+    assert env["XDG_CACHE_HOME"] == str(tmp_path / ".cache")
+    assert env["HF_HOME"] == "existing"
+    assert base_env["HOME"] == "/Users/example"
 
 
 def test_run_pair_records_startup_failure_and_cleans_engine(monkeypatch, tmp_path):

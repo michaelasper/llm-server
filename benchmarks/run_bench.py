@@ -6,7 +6,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import uvicorn
 
@@ -33,6 +33,15 @@ def filter_pairs(pairs: list[EngineModelPair], model_filter: str | None) -> list
 def benchmark_environment() -> dict[str, str]:
     keys = ["PROJECT_ROOT", "HF_HOME", "HF_HUB_CACHE", "LLAMA_CACHE"]
     return {key: os.environ.get(key, "") for key in keys}
+
+
+def engine_environment(base_env: Mapping[str, str]) -> dict[str, str]:
+    env = dict(base_env)
+    project_root = Path(env.get("PROJECT_ROOT") or Path.cwd())
+    cache_root = project_root / ".cache"
+    env["HOME"] = str(cache_root / "engine-home")
+    env["XDG_CACHE_HOME"] = str(cache_root)
+    return env
 
 
 def run_direct_api_probes(config: BenchmarkConfig, pair: EngineModelPair, base_url: str) -> list[dict[str, Any]]:
@@ -87,7 +96,7 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
                 command=command,
                 log_path=run_root / "logs" / f"{pair_name}.log",
                 cwd=Path.cwd(),
-                env=os.environ,
+                env=engine_environment(os.environ),
             )
         )
         health = wait_for_http(
