@@ -2978,7 +2978,7 @@ Task 10 execution note: `local-llm-20260503-132127` is the first usable 4B matri
 - Generated: `reports/benchmarks/summary/<run-id>.json`
 - Generated: `reports/benchmarks/summary/<run-id>.md`
 
-- [ ] **Step 1: Run full matrix**
+- [x] **Step 1: Run full matrix**
 
 Run:
 
@@ -2988,7 +2988,7 @@ mise run bench
 
 Expected: all six engine/model pairs attempt direct API and OMP runs sequentially.
 
-- [ ] **Step 2: Summarize the newest report**
+- [x] **Step 2: Summarize the newest report**
 
 Run:
 
@@ -2998,7 +2998,7 @@ ls -t reports/benchmarks/summary/*.md | head -1
 
 Expected: command prints the newest Markdown report path.
 
-- [ ] **Step 3: Check OMP config backup and diff**
+- [x] **Step 3: Check OMP config backup and diff**
 
 Run:
 
@@ -3009,7 +3009,7 @@ ls -t reports/benchmarks/omp-config-diff.*.patch | head -1
 
 Expected: both commands print at least one file path.
 
-- [ ] **Step 4: Write recommendation summary in final response**
+- [x] **Step 4: Write recommendation summary in final response**
 
 Use the newest Markdown report to identify:
 
@@ -3021,6 +3021,8 @@ recommended_qwen3.6_27b_engine=<engine-name>
 ```
 
 Expected: final response names the winning engine for the next Qwen3.6-27B trial and links to the report file.
+
+Task 11 execution note: `local-llm-20260503-140300` is the clean full 4B/9B matrix after isolating runtime prefix caches per engine/model under `.cache/engines/<engine-model>/...`. All six engine/model pairs passed the direct OpenAI-compatible probes. `vllm-mlx` was the only engine that produced OMP tool executions and passed the five smaller OMP tasks for both 4B and 9B, but both vllm Snake runs failed validator signals. `rapid-mlx` and `llama.cpp` passed direct probes but produced zero OMP tool executions and failed all OMP task validators. Recommendation for the next Qwen3.6-27B trial: `vllm-mlx`, with Snake/task reliability treated as the next tuning problem rather than an engine-selection win condition. Report: `reports/benchmarks/summary/local-llm-20260503-140300.md`.
 
 ## Self-Review Checklist
 
