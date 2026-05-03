@@ -2866,6 +2866,8 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
+Task 9 hardening update: the orchestrator implementation should treat a healthy `/v1/models` response as insufficient if the newly started engine or proxy process has already exited. Record structured `startup` or `proxy_startup` failures with return code, log path, and command, then skip downstream probes/tasks for that pair. OMP tasks should run through the tracing proxy, not directly against the engine. Cleanup errors should be added as structured `cleanup` failures and make the pair fail. `main()` should still write raw pair results and the summary report, but return non-zero when any pair result has `ok == False`.
+
 - [ ] **Step 4: Run orchestrator tests**
 
 Run:

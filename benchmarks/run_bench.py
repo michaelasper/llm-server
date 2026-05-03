@@ -94,7 +94,10 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
             f"http://{config.host}:{engine.port}/v1/models",
             config.request_defaults.timeout_seconds,
         )
-        if not health.get("ok"):
+        engine_exit_failure = _exited_process_failure("startup", processes[0])
+        if engine_exit_failure is not None:
+            failures.append(engine_exit_failure)
+        elif not health.get("ok"):
             failures.append({"phase": "startup", "detail": health})
         else:
             try:
@@ -120,7 +123,10 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
                     f"http://{config.host}:{engine.proxy_port}/v1/models",
                     config.request_defaults.timeout_seconds,
                 )
-                if not proxy_health.get("ok"):
+                proxy_exit_failure = _exited_process_failure("proxy_startup", proxy)
+                if proxy_exit_failure is not None:
+                    failures.append(proxy_exit_failure)
+                elif not proxy_health.get("ok"):
                     failures.append({"phase": "proxy_startup", "detail": proxy_health})
                 else:
                     omp_config = patch_omp_config(entries=[(engine, model, proxy_base_url)])
@@ -152,6 +158,7 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
         failures.append(_exception_failure("startup", exc))
     finally:
         cleanup.extend(_stop_processes(processes))
+        failures.extend(_cleanup_failures(cleanup))
 
     return _pair_result(
         pair=pair,
@@ -243,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             "omp_results": omp_results,
         },
     )
-    return 0
+    return 0 if all(bool(result.get("ok")) for result in pair_results) else 1
 
 
 def _pair_result(
@@ -293,6 +300,33 @@ def _stop_processes(processes: list[ManagedProcess]) -> list[dict[str, object]]:
             )
     cleanup.reverse()
     return cleanup
+
+
+def _exited_process_failure(phase: str, process: ManagedProcess) -> dict[str, Any] | None:
+    returncode = process.process.poll()
+    if returncode is None:
+        return None
+    return {
+        "phase": phase,
+        "returncode": returncode,
+        "log_path": str(process.log_path),
+        "command": process.command,
+    }
+
+
+def _cleanup_failures(cleanup: list[dict[str, object]]) -> list[dict[str, Any]]:
+    failures = []
+    for entry in cleanup:
+        error = entry.get("error")
+        if isinstance(error, dict):
+            failures.append(
+                {
+                    "phase": "cleanup",
+                    "process": entry.get("name", "unknown"),
+                    "error": error,
+                }
+            )
+    return failures
 
 
 def _exception_failure(phase: str, exc: Exception) -> dict[str, Any]:
