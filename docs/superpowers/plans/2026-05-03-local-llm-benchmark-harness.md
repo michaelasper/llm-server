@@ -1272,6 +1272,52 @@ from pathlib import Path
 from benchmarks.omp_tasks import create_task_workspace, validate_task
 
 
+def write_minimal_snake(workspace: Path) -> None:
+    (workspace / "index.html").write_text(
+        '<div id="game-board"></div><div id="score"></div><button id="restart"></button>'
+    )
+    (workspace / "style.css").write_text("#game-board { display: grid; }\n")
+    (workspace / "game.js").write_text(
+        """
+const board = document.getElementById('game-board');
+const scoreElement = document.getElementById('score');
+const restartButton = document.getElementById('restart');
+let snake = [{ x: 10, y: 10 }];
+let food = { x: 1, y: 1 };
+let score = 0;
+let gameOver = false;
+
+function placeFood() {
+    food = { x: Math.floor(Math.random() * 20), y: Math.floor(Math.random() * 20) };
+}
+
+function updateScore() {
+    scoreElement.textContent = String(score);
+}
+
+function checkCollision() {
+    const head = snake[0];
+    if (head.x < 0 || head.y < 0 || head.x >= 20 || head.y >= 20) {
+        gameOver = true;
+    }
+}
+
+function gameLoop() {
+    checkCollision();
+    updateScore();
+}
+
+document.addEventListener('keydown', event => event.preventDefault());
+restartButton.addEventListener('click', () => {
+    gameOver = false;
+    score = 0;
+});
+setInterval(gameLoop, 100);
+placeFood();
+"""
+    )
+
+
 def test_read_value_fixture_and_validator(tmp_path: Path):
     workspace = create_task_workspace("read_value", tmp_path)
     assert (workspace / "secret.txt").read_text().strip() == "LOCAL_BENCH_VALUE=delta-42"
@@ -1293,11 +1339,70 @@ def test_snake_validator_requires_files(tmp_path: Path):
     assert "index.html" in result["missing_files"]
 
 
+def test_snake_validator_accepts_static_local_implementation(tmp_path: Path):
+    workspace = create_task_workspace("snake_game", tmp_path)
+    write_minimal_snake(workspace)
+    result = validate_task("snake_game", workspace, "Done.")
+    assert result["ok"] is True
+
+
+def test_snake_validator_rejects_comment_only_javascript(tmp_path: Path):
+    workspace = create_task_workspace("snake_game", tmp_path)
+    (workspace / "index.html").write_text(
+        '<div id="game-board"></div><div id="score"></div><button id="restart"></button>'
+    )
+    (workspace / "style.css").write_text("#game-board { display: grid; }\n")
+    (workspace / "game.js").write_text(
+        """
+// snake food score keydown gameOver restart
+// document.addEventListener('keydown', () => {});
+// restartButton.addEventListener('click', () => {});
+// scoreElement.textContent = score;
+// food = { x: Math.floor(Math.random() * 20), y: Math.floor(Math.random() * 20) };
+// setInterval(gameLoop, 100);
+// if (head.x < 0) { gameOver = true; }
+"""
+    )
+    result = validate_task("snake_game", workspace, "Done.")
+    assert result["ok"] is False
+    assert result["js_signals"]["keydown_listener"] is False
+
+
+def test_snake_validator_rejects_external_network_assets(tmp_path: Path):
+    workspace = create_task_workspace("snake_game", tmp_path)
+    write_minimal_snake(workspace)
+    (workspace / "index.html").write_text(
+        '<link rel="stylesheet" href="https://cdn.example.com/snake.css">'
+        '<script src="//cdn.example.com/snake.js"></script>'
+        '<div id="game-board"></div><div id="score"></div><button id="restart"></button>'
+    )
+    result = validate_task("snake_game", workspace, "Done.")
+    assert result["ok"] is False
+    assert result["external_assets"]
+
+
+def test_create_task_workspace_removes_stale_files(tmp_path: Path):
+    workspace = create_task_workspace("read_value", tmp_path)
+    (workspace / "stale.txt").write_text("old data\n")
+    recreated = create_task_workspace("read_value", tmp_path)
+    assert recreated == workspace
+    assert not (workspace / "stale.txt").exists()
+    assert (workspace / "secret.txt").read_text().strip() == "LOCAL_BENCH_VALUE=delta-42"
+
+
 def test_fix_test_validator_accepts_static_add_fix(tmp_path: Path):
     workspace = create_task_workspace("fix_test", tmp_path)
     (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
     result = validate_task("fix_test", workspace, "pytest passed.")
     assert result["ok"] is True
+
+
+def test_fix_test_validator_accepts_success_without_pass_word(tmp_path: Path):
+    workspace = create_task_workspace("fix_test", tmp_path)
+    (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
+    result = validate_task("fix_test", workspace, "all tests succeeded")
+    assert result["ok"] is True
+    assert result["final_text"] == "all tests succeeded"
 
 
 def test_fix_test_validator_rejects_non_static_solution(tmp_path: Path):
@@ -1338,7 +1443,9 @@ Create `benchmarks/omp_tasks.py`:
 from __future__ import annotations
 
 import ast
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -1352,6 +1459,8 @@ _TEST_CALCULATOR = "from calculator import add\n\n\ndef test_add():\n    assert 
 
 def create_task_workspace(task_name: str, root: Path) -> Path:
     workspace = root / task_name
+    if workspace.exists():
+        shutil.rmtree(workspace)
     workspace.mkdir(parents=True, exist_ok=True)
     if task_name == "read_value":
         (workspace / "secret.txt").write_text("LOCAL_BENCH_VALUE=delta-42\n")
@@ -1428,22 +1537,25 @@ def _validate_fix_test(workspace: Path, final_text: str) -> dict[str, object]:
             "ok": False,
             "static_ok": False,
             "unexpected_python_files": unexpected_python_files,
+            "final_text": final_text,
         }
 
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "test_calculator.py"],
         cwd=workspace,
         capture_output=True,
+        env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
         text=True,
         timeout=5,
         check=False,
     )
     return {
-        "ok": completed.returncode == 0 and "pass" in final_text.lower(),
+        "ok": completed.returncode == 0,
         "static_ok": True,
         "returncode": completed.returncode,
         "stdout": completed.stdout,
         "stderr": completed.stderr,
+        "final_text": final_text,
     }
 
 
@@ -1481,16 +1593,19 @@ def _validate_snake_game(workspace: Path, final_text: str) -> dict[str, object]:
     js = (workspace / "game.js").read_text()
     css = (workspace / "style.css").read_text()
     html = (workspace / "index.html").read_text()
-    required_js = ["snake", "food", "score", "keydown", "gameOver", "restart"]
+    external_assets = _external_asset_refs(html, css, js)
     required_html = ["game-board", "score", "restart"]
-    js_ok = all(term in js for term in required_js)
+    js_signals = _snake_js_signals(js)
+    js_ok = all(js_signals.values())
     html_ok = all(term in html for term in required_html)
     css_ok = "grid" in css or "canvas" in html
     syntax_ok = _balanced_js_delimiters(js)
     return {
-        "ok": js_ok and html_ok and css_ok and syntax_ok,
+        "ok": not external_assets and js_ok and html_ok and css_ok and syntax_ok,
         "missing_files": missing,
+        "external_assets": external_assets,
         "js_ok": js_ok,
+        "js_signals": js_signals,
         "html_ok": html_ok,
         "css_ok": css_ok,
         "syntax_ok": syntax_ok,
@@ -1514,13 +1629,157 @@ def validate_task(task_name: str, workspace: Path, final_text: str) -> dict[str,
 def _balanced_js_delimiters(source: str) -> bool:
     pairs = {"}": "{", ")": "(", "]": "["}
     stack: list[str] = []
-    for char in re.sub(r"//.*", "", source):
+    for char in _mask_js_comments_and_strings(source):
         if char in "{([":
             stack.append(char)
         elif char in pairs:
             if not stack or stack.pop() != pairs[char]:
                 return False
     return not stack
+
+
+def _snake_js_signals(source: str) -> dict[str, bool]:
+    code = _strip_js_comments(source)
+    masked = _mask_js_comments_and_strings(source)
+    return {
+        "snake_state": bool(re.search(r"\bsnake\b", masked)),
+        "food_state": bool(re.search(r"\bfood\b", masked)),
+        "score_state": bool(re.search(r"\bscore\b", masked)),
+        "game_over_state": bool(re.search(r"\bgameOver\b", masked)),
+        "restart_state": bool(re.search(r"\brestart\w*\b", masked)),
+        "keydown_listener": bool(
+            re.search(r"(?:addEventListener\s*\(\s*['\"]keydown['\"]|\.onkeydown\s*=|\bonkeydown\s*=)", code)
+        ),
+        "restart_click_handler": bool(
+            re.search(
+                r"(?:restart\w*|getElementById\s*\(\s*['\"][^'\"]*restart|"
+                r"querySelector\s*\(\s*['\"][^'\"]*restart)[\s\S]{0,240}"
+                r"(?:addEventListener\s*\(\s*['\"]click['\"]|\.onclick\s*=|\bonclick\s*=)",
+                code,
+            )
+        ),
+        "score_update": bool(
+            re.search(
+                r"(?:score\w*|getElementById\s*\(\s*['\"][^'\"]*score)[\s\S]{0,240}"
+                r"(?:textContent|innerText|innerHTML)\s*=",
+                code,
+            )
+            or re.search(r"(?:textContent|innerText|innerHTML)\s*=[\s\S]{0,120}\bscore\b", code)
+        ),
+        "food_randomization": bool(
+            re.search(r"\bfood\b[\s\S]{0,240}Math\.random|Math\.random[\s\S]{0,240}\bfood\b", code)
+        ),
+        "game_loop": bool(re.search(r"\b(?:setInterval|requestAnimationFrame)\s*\(", code)),
+        "collision_game_over": bool(
+            re.search(
+                r"\bif\s*\([^)]*(?:head|snake)[^)]*(?:<|>|===|==|!==|!=|collision|includes|some)"
+                r"[^)]*\)[\s\S]{0,240}gameOver\s*=",
+                code,
+            )
+        ),
+    }
+
+
+def _external_asset_refs(html: str, css: str, js: str) -> list[str]:
+    css_without_comments = re.sub(r"/\*[\s\S]*?\*/", "", css)
+    js_without_comments = _strip_js_comments(js)
+    combined = "\n".join([html, css_without_comments, js_without_comments])
+    patterns = [
+        r"""(?i)\b(?:src|href)\s*=\s*["']\s*(?:https?:)?//[^"']+""",
+        r"""(?i)\b(?:src|href)\s*=\s*["'][^"']*\bcdn\.[^"']*""",
+        r"""(?i)@import\s+(?:url\()?["']?\s*(?:https?:)?//[^\s"')]+""",
+        r"""(?i)url\(\s*["']?\s*(?:https?:)?//[^\s"')]+""",
+        r"""(?i)\bhttps?://[^\s"')<>]+""",
+        r"""(?i)(?://)?cdn\.[^\s"')<>]+""",
+    ]
+    matches: list[str] = []
+    for pattern in patterns:
+        matches.extend(match.group(0) for match in re.finditer(pattern, combined))
+    return sorted(set(matches))
+
+
+def _strip_js_comments(source: str) -> str:
+    output: list[str] = []
+    i = 0
+    quote: str | None = None
+    while i < len(source):
+        char = source[i]
+        nxt = source[i + 1] if i + 1 < len(source) else ""
+        if quote:
+            output.append(char)
+            if char == "\\" and i + 1 < len(source):
+                output.append(source[i + 1])
+                i += 2
+                continue
+            if char == quote:
+                quote = None
+            i += 1
+            continue
+        if char in {"'", '"', "`"}:
+            quote = char
+            output.append(char)
+            i += 1
+            continue
+        if char == "/" and nxt == "/":
+            while i < len(source) and source[i] != "\n":
+                output.append(" ")
+                i += 1
+            continue
+        if char == "/" and nxt == "*":
+            output.extend("  ")
+            i += 2
+            while i < len(source) - 1 and not (source[i] == "*" and source[i + 1] == "/"):
+                output.append("\n" if source[i] == "\n" else " ")
+                i += 1
+            if i < len(source) - 1:
+                output.extend("  ")
+                i += 2
+            continue
+        output.append(char)
+        i += 1
+    return "".join(output)
+
+
+def _mask_js_comments_and_strings(source: str) -> str:
+    output: list[str] = []
+    i = 0
+    quote: str | None = None
+    while i < len(source):
+        char = source[i]
+        nxt = source[i + 1] if i + 1 < len(source) else ""
+        if quote:
+            if char == "\\" and i + 1 < len(source):
+                output.extend("  ")
+                i += 2
+                continue
+            output.append("\n" if char == "\n" else " ")
+            if char == quote:
+                quote = None
+            i += 1
+            continue
+        if char in {"'", '"', "`"}:
+            quote = char
+            output.append(" ")
+            i += 1
+            continue
+        if char == "/" and nxt == "/":
+            while i < len(source) and source[i] != "\n":
+                output.append(" ")
+                i += 1
+            continue
+        if char == "/" and nxt == "*":
+            output.extend("  ")
+            i += 2
+            while i < len(source) - 1 and not (source[i] == "*" and source[i + 1] == "/"):
+                output.append("\n" if source[i] == "\n" else " ")
+                i += 1
+            if i < len(source) - 1:
+                output.extend("  ")
+                i += 2
+            continue
+        output.append(char)
+        i += 1
+    return "".join(output)
 
 
 SNAKE_VALIDATOR = """from pathlib import Path
@@ -1530,13 +1789,157 @@ import re
 def balanced_js_delimiters(source):
     pairs = {"}": "{", ")": "(", "]": "["}
     stack = []
-    for char in re.sub(r"//.*", "", source):
+    for char in mask_js_comments_and_strings(source):
         if char in "{([":
             stack.append(char)
         elif char in pairs:
             if not stack or stack.pop() != pairs[char]:
                 return False
     return not stack
+
+
+def snake_js_signals(source):
+    code = strip_js_comments(source)
+    masked = mask_js_comments_and_strings(source)
+    return {
+        "snake_state": bool(re.search(r"\\bsnake\\b", masked)),
+        "food_state": bool(re.search(r"\\bfood\\b", masked)),
+        "score_state": bool(re.search(r"\\bscore\\b", masked)),
+        "game_over_state": bool(re.search(r"\\bgameOver\\b", masked)),
+        "restart_state": bool(re.search(r"\\brestart\\w*\\b", masked)),
+        "keydown_listener": bool(
+            re.search(r"(?:addEventListener\\s*\\(\\s*['\\"]keydown['\\"]|\\.onkeydown\\s*=|\\bonkeydown\\s*=)", code)
+        ),
+        "restart_click_handler": bool(
+            re.search(
+                r"(?:restart\\w*|getElementById\\s*\\(\\s*['\\"][^'\\"]*restart|"
+                r"querySelector\\s*\\(\\s*['\\"][^'\\"]*restart)[\\s\\S]{0,240}"
+                r"(?:addEventListener\\s*\\(\\s*['\\"]click['\\"]|\\.onclick\\s*=|\\bonclick\\s*=)",
+                code,
+            )
+        ),
+        "score_update": bool(
+            re.search(
+                r"(?:score\\w*|getElementById\\s*\\(\\s*['\\"][^'\\"]*score)[\\s\\S]{0,240}"
+                r"(?:textContent|innerText|innerHTML)\\s*=",
+                code,
+            )
+            or re.search(r"(?:textContent|innerText|innerHTML)\\s*=[\\s\\S]{0,120}\\bscore\\b", code)
+        ),
+        "food_randomization": bool(
+            re.search(r"\\bfood\\b[\\s\\S]{0,240}Math\\.random|Math\\.random[\\s\\S]{0,240}\\bfood\\b", code)
+        ),
+        "game_loop": bool(re.search(r"\\b(?:setInterval|requestAnimationFrame)\\s*\\(", code)),
+        "collision_game_over": bool(
+            re.search(
+                r"\\bif\\s*\\([^)]*(?:head|snake)[^)]*(?:<|>|===|==|!==|!=|collision|includes|some)"
+                r"[^)]*\\)[\\s\\S]{0,240}gameOver\\s*=",
+                code,
+            )
+        ),
+    }
+
+
+def external_asset_refs(html, css, js):
+    css_without_comments = re.sub(r"/\\*[\\s\\S]*?\\*/", "", css)
+    js_without_comments = strip_js_comments(js)
+    combined = "\\n".join([html, css_without_comments, js_without_comments])
+    patterns = [
+        r"(?i)\\b(?:src|href)\\s*=\\s*['\\"]\\s*(?:https?:)?//[^'\\"]+",
+        r"(?i)\\b(?:src|href)\\s*=\\s*['\\"][^'\\"]*\\bcdn\\.[^'\\"]*",
+        r"(?i)@import\\s+(?:url\\()?['\\"]?\\s*(?:https?:)?//[^\\s'\\\")]+",
+        r"(?i)url\\(\\s*['\\"]?\\s*(?:https?:)?//[^\\s'\\\")]+",
+        r"(?i)\\bhttps?://[^\\s'\\\")<>]+",
+        r"(?i)(?://)?cdn\\.[^\\s'\\\")<>]+",
+    ]
+    matches = []
+    for pattern in patterns:
+        matches.extend(match.group(0) for match in re.finditer(pattern, combined))
+    return sorted(set(matches))
+
+
+def strip_js_comments(source):
+    output = []
+    i = 0
+    quote = None
+    while i < len(source):
+        char = source[i]
+        nxt = source[i + 1] if i + 1 < len(source) else ""
+        if quote:
+            output.append(char)
+            if char == "\\\\" and i + 1 < len(source):
+                output.append(source[i + 1])
+                i += 2
+                continue
+            if char == quote:
+                quote = None
+            i += 1
+            continue
+        if char in {"'", '"', "`"}:
+            quote = char
+            output.append(char)
+            i += 1
+            continue
+        if char == "/" and nxt == "/":
+            while i < len(source) and source[i] != "\\n":
+                output.append(" ")
+                i += 1
+            continue
+        if char == "/" and nxt == "*":
+            output.extend("  ")
+            i += 2
+            while i < len(source) - 1 and not (source[i] == "*" and source[i + 1] == "/"):
+                output.append("\\n" if source[i] == "\\n" else " ")
+                i += 1
+            if i < len(source) - 1:
+                output.extend("  ")
+                i += 2
+            continue
+        output.append(char)
+        i += 1
+    return "".join(output)
+
+
+def mask_js_comments_and_strings(source):
+    output = []
+    i = 0
+    quote = None
+    while i < len(source):
+        char = source[i]
+        nxt = source[i + 1] if i + 1 < len(source) else ""
+        if quote:
+            if char == "\\\\" and i + 1 < len(source):
+                output.extend("  ")
+                i += 2
+                continue
+            output.append("\\n" if char == "\\n" else " ")
+            if char == quote:
+                quote = None
+            i += 1
+            continue
+        if char in {"'", '"', "`"}:
+            quote = char
+            output.append(" ")
+            i += 1
+            continue
+        if char == "/" and nxt == "/":
+            while i < len(source) and source[i] != "\\n":
+                output.append(" ")
+                i += 1
+            continue
+        if char == "/" and nxt == "*":
+            output.extend("  ")
+            i += 2
+            while i < len(source) - 1 and not (source[i] == "*" and source[i + 1] == "/"):
+                output.append("\\n" if source[i] == "\\n" else " ")
+                i += 1
+            if i < len(source) - 1:
+                output.extend("  ")
+                i += 2
+            continue
+        output.append(char)
+        i += 1
+    return "".join(output)
 
 
 required = ["index.html", "style.css", "game.js"]
@@ -1548,13 +1951,18 @@ html = Path("index.html").read_text()
 css = Path("style.css").read_text()
 js = Path("game.js").read_text()
 
+external_assets = external_asset_refs(html, css, js)
+if external_assets:
+    raise SystemExit(f"external network assets are not allowed: {external_assets}")
+
 for term in ["game-board", "score", "restart"]:
     if term not in html:
         raise SystemExit(f"missing HTML term: {term}")
 
-for term in ["snake", "food", "score", "keydown", "gameOver", "restart"]:
-    if term not in js:
-        raise SystemExit(f"missing JS term: {term}")
+signals = snake_js_signals(js)
+missing_signals = [name for name, ok in signals.items() if not ok]
+if missing_signals:
+    raise SystemExit(f"missing JS implementation signals: {missing_signals}")
 
 if "grid" not in css and "canvas" not in html:
     raise SystemExit("game must define a grid layout or canvas")
