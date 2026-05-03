@@ -39,7 +39,7 @@ def parse_sse_chunks(body: str) -> list[str]:
     return chunks
 
 
-def classify_tool_response(payload: dict[str, Any]) -> str:
+def classify_tool_response(payload: dict[str, Any], expected_tool_name: str = "lookup_value") -> str:
     choices = payload.get("choices", [])
     if not choices:
         return "empty"
@@ -49,13 +49,21 @@ def classify_tool_response(payload: dict[str, Any]) -> str:
         for call in tool_calls:
             if not isinstance(call, dict):
                 return "malformed_tool_calls"
+            if call.get("type") != "function":
+                return "malformed_tool_calls"
             function = call.get("function", {})
             if not isinstance(function, dict):
                 return "malformed_tool_calls"
+            if function.get("name") != expected_tool_name:
+                return "malformed_tool_calls"
             args = function.get("arguments", "")
+            if not isinstance(args, str):
+                return "malformed_tool_calls"
             try:
-                json.loads(args)
+                parsed_args = json.loads(args)
             except Exception:
+                return "malformed_tool_calls"
+            if not isinstance(parsed_args, dict):
                 return "malformed_tool_calls"
         return "valid_tool_calls"
     if message.get("content"):
@@ -90,7 +98,18 @@ def run_chat_probe(
                 json=_chat_payload(model, prompt, defaults, stream=False),
             )
         elapsed = time.monotonic() - started
-        payload = response.json()
+        if response.status_code >= 400:
+            return _response_error_result(name=name, response=response, started=started, shape="http_error")
+
+        payload, json_error = _json_payload_or_error(response)
+        if json_error is not None:
+            return _response_error_result(
+                name=name,
+                response=response,
+                started=started,
+                shape="error",
+                error=json_error,
+            )
         content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
         output_tokens = estimate_tokens(content)
         return ProbeResult(
@@ -140,8 +159,20 @@ def run_tool_shape_probe(
     try:
         with httpx.Client(timeout=defaults.timeout_seconds, transport=transport) as client:
             response = client.post(_chat_completions_url(base_url), json=payload)
-        shape = classify_tool_response(response.json())
         elapsed = time.monotonic() - started
+        if response.status_code >= 400:
+            return _response_error_result(name="tool_shape", response=response, started=started, shape="http_error")
+
+        response_payload, json_error = _json_payload_or_error(response)
+        if json_error is not None:
+            return _response_error_result(
+                name="tool_shape",
+                response=response,
+                started=started,
+                shape="error",
+                error=json_error,
+            )
+        shape = classify_tool_response(response_payload)
         return ProbeResult(
             name="tool_shape",
             ok=response.status_code < 400 and shape == "valid_tool_calls",
@@ -183,6 +214,9 @@ def _run_streaming_chat_probe(
     ttft: float | None = None
     with client.stream("POST", url, json=payload) as response:
         status_code = response.status_code
+        if status_code >= 400:
+            response.read()
+            return _response_error_result(name=name, response=response, started=started, shape="http_error")
         for line in response.iter_lines():
             chunk = _content_from_sse_line(line)
             if chunk is None:
@@ -231,3 +265,53 @@ def _error_result(*, name: str, started: float, error: Exception) -> ProbeResult
         response_shape="error",
         error=repr(error),
     )
+
+
+def _json_payload_or_error(response: httpx.Response) -> tuple[dict[str, Any], str | None]:
+    try:
+        payload = response.json()
+    except json.JSONDecodeError:
+        return {}, f"Invalid JSON response: {_body_snippet(response.text)}"
+    if not isinstance(payload, dict):
+        return {}, f"Invalid JSON response: expected object, got {type(payload).__name__}"
+    return payload, None
+
+
+def _response_error_result(
+    *,
+    name: str,
+    response: httpx.Response,
+    started: float,
+    shape: str,
+    error: str | None = None,
+) -> ProbeResult:
+    elapsed = time.monotonic() - started
+    return ProbeResult(
+        name=name,
+        ok=False,
+        status_code=response.status_code,
+        elapsed_seconds=elapsed,
+        ttft_seconds=None,
+        output_tokens=0,
+        tokens_per_second=None,
+        response_shape=shape,
+        error=error or _error_text_from_response(response),
+    )
+
+
+def _error_text_from_response(response: httpx.Response) -> str:
+    payload, json_error = _json_payload_or_error(response)
+    if json_error is None:
+        error = payload.get("error")
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            return error["message"]
+        if isinstance(error, str):
+            return error
+    return f"HTTP {response.status_code}: {_body_snippet(response.text)}"
+
+
+def _body_snippet(body: str, limit: int = 500) -> str:
+    text = body.strip()
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}..."

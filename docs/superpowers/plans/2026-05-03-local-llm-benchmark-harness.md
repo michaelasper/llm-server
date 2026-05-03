@@ -1028,6 +1028,10 @@ def run_tool_shape_probe(*, base_url: str, model: str, defaults: RequestDefaults
         )
 ```
 
+Code-quality amendment for Task 4:
+- `classify_tool_response(payload, expected_tool_name="lookup_value")` treats a tool call as valid only when every call has `type == "function"`, a dict `function`, the expected function name, string `function.arguments`, and JSON-object/dict arguments. Wrong names, missing names, non-string arguments, scalar JSON, and array JSON are `malformed_tool_calls`.
+- `run_chat_probe(...)` and `run_tool_shape_probe(...)` preserve HTTP status codes and useful error text for non-2xx responses and invalid JSON responses. OpenAI-style `{"error": {"message": "..."}}` bodies surface the message; non-JSON error bodies surface an HTTP/body snippet.
+
 - [ ] **Step 4: Run probe tests**
 
 Run:
