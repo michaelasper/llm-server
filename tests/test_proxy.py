@@ -1,3 +1,4 @@
+import gzip
 import json
 from pathlib import Path
 
@@ -83,6 +84,27 @@ def test_streaming_proxy_passes_chunks_and_writes_trace(monkeypatch, tmp_path):
     assert trace["response_metrics"]["assistant_tool_calls"] == 2
 
 
+def test_proxy_decodes_encoded_upstream_body_when_stripping_content_encoding(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    decoded_body = b'{"choices":[{"message":{"tool_calls":[{"id":"call_1"}]}}]}'
+    response = _FakeResponse(
+        [gzip.compress(decoded_body)],
+        decoded_chunks=[decoded_body],
+        headers={"content-type": "application/json", "content-encoding": "gzip"},
+    )
+    app = create_proxy_app(target_base_url="http://upstream.test", trace_path=trace_path)
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: _FakeAsyncClient(response))
+
+    proxied = TestClient(app).post("/v1/chat/completions", json={"messages": []})
+
+    assert proxied.status_code == 200
+    assert proxied.content == decoded_body
+    assert "content-encoding" not in proxied.headers
+    trace = json.loads(trace_path.read_text().splitlines()[0])
+    assert trace["response_json"] == {"choices": [{"message": {"tool_calls": [{"id": "call_1"}]}}]}
+    assert trace["response_metrics"]["assistant_tool_calls"] == 1
+
+
 class _FakeAsyncClient:
     def __init__(self, response):
         self.response = response
@@ -114,11 +136,16 @@ class _FakeStreamContext:
 
 
 class _FakeResponse:
-    def __init__(self, chunks, status_code=200, headers=None):
+    def __init__(self, chunks, status_code=200, headers=None, decoded_chunks=None):
         self._chunks = chunks
+        self._decoded_chunks = decoded_chunks or chunks
         self.status_code = status_code
         self.headers = headers or {}
 
     async def aiter_raw(self):
         for chunk in self._chunks:
+            yield chunk
+
+    async def aiter_bytes(self):
+        for chunk in self._decoded_chunks:
             yield chunk

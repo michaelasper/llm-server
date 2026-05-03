@@ -1172,7 +1172,7 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
 
             async def stream_chunks():
                 try:
-                    async for chunk in upstream.aiter_raw():
+                    async for chunk in upstream.aiter_bytes():
                         chunks.append(chunk)
                         yield chunk
                 finally:
@@ -1191,7 +1191,7 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
 
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(**upstream_args) as upstream:
-                response_body = b"".join([chunk async for chunk in upstream.aiter_raw()])
+                response_body = b"".join([chunk async for chunk in upstream.aiter_bytes()])
         append_jsonl(trace_path, build_trace_record(request, request_headers, request_json, upstream, response_body, started))
         return Response(
             content=response_body,
