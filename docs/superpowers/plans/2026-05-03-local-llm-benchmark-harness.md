@@ -170,6 +170,9 @@ dev = [
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+
+[tool.setuptools.packages.find]
+include = ["benchmarks*"]
 ```
 
 - [ ] **Step 5: Add ignored generated paths**
