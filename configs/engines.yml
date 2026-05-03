@@ -1,0 +1,82 @@
+report_root: reports/benchmarks
+host: 127.0.0.1
+request_defaults:
+  temperature: 0.0
+  top_p: 1.0
+  max_tokens: 256
+  timeout_seconds: 300
+models:
+  - name: qwen3.5-4b
+    mlx_ref: mlx-community/Qwen3.5-4B-MLX-4bit
+    gguf_repo: unsloth/Qwen3.5-4B-GGUF
+    gguf_file: Qwen3.5-4B-Q4_1.gguf
+    gguf_path: models/gguf/unsloth--Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_1.gguf
+    context_window: 8192
+  - name: qwen3.5-9b
+    mlx_ref: mlx-community/Qwen3.5-9B-4bit
+    gguf_repo: unsloth/Qwen3.5-9B-GGUF
+    gguf_file: Qwen3.5-9B-Q4_0.gguf
+    gguf_path: models/gguf/unsloth--Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_0.gguf
+    context_window: 8192
+engines:
+  - name: vllm-mlx
+    kind: mlx
+    port: 8011
+    proxy_port: 8111
+    executable: .venvs/vllm-mlx/bin/vllm-mlx
+    args:
+      - serve
+      - "{model_ref}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --served-model-name
+      - "{served_model}"
+      - --continuous-batching
+      - --stream-interval
+      - "1"
+  - name: rapid-mlx
+    kind: mlx
+    port: 8012
+    proxy_port: 8112
+    executable: .venvs/rapid-mlx/bin/rapid-mlx
+    args:
+      - serve
+      - "{model_ref}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --served-model-name
+      - "{served_model}"
+      - --continuous-batching
+      - --stream-interval
+      - "1"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - qwen3_xml
+      - --no-thinking
+  - name: llama-cpp
+    kind: gguf
+    port: 8013
+    proxy_port: 8113
+    executable: llama-server
+    args:
+      - --model
+      - "{model_ref}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --alias
+      - "{served_model}"
+      - --ctx-size
+      - "{context_window}"
+      - --gpu-layers
+      - all
+      - --jinja
+      - --reasoning
+      - off
+      - --no-webui
+      - --metrics
