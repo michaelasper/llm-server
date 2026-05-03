@@ -21,10 +21,11 @@ def parse_omp_json_output(output: str) -> dict[str, Any]:
         }
 
     tool_names: list[str] = []
+    seen_tool_call_ids: set[str] = set()
     final_text = ""
     for event in events:
         if isinstance(event, dict):
-            tool_name = _tool_name_from_event(event)
+            tool_name = _tool_name_from_event(event, seen_tool_call_ids)
             if tool_name:
                 tool_names.append(tool_name)
             content = _final_text_from_event(event)
@@ -200,9 +201,14 @@ def _load_json_events(output: str) -> list[dict[str, Any] | list[Any]]:
     return events
 
 
-def _tool_name_from_event(event: dict[str, Any]) -> str:
+def _tool_name_from_event(event: dict[str, Any], seen_tool_call_ids: set[str]) -> str:
     event_type = event.get("type")
     if event_type in {"tool_execution_start", "tool_execution_end", "tool_use", "tool"}:
+        tool_call_id = event.get("toolCallId") or event.get("tool_call_id") or event.get("id")
+        if isinstance(tool_call_id, str):
+            if tool_call_id in seen_tool_call_ids:
+                return ""
+            seen_tool_call_ids.add(tool_call_id)
         name = event.get("toolName") or event.get("name") or event.get("tool_name")
         return name if isinstance(name, str) else ""
     return ""

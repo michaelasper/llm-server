@@ -67,6 +67,20 @@ def test_parse_omp_json_output_reads_jsonl_tool_events_and_final_message_text():
     assert parsed["final_text"] == "done"
 
 
+def test_parse_omp_json_output_dedupes_paired_tool_lifecycle_events():
+    output = "\n".join(
+        [
+            json.dumps({"type": "tool_execution_start", "toolCallId": "1", "toolName": "read"}),
+            json.dumps({"type": "tool_execution_end", "toolCallId": "1", "toolName": "read"}),
+        ]
+    )
+
+    parsed = parse_omp_json_output(output)
+
+    assert parsed["tool_execution_count"] == 1
+    assert parsed["tool_names"] == ["read"]
+
+
 def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff(tmp_path: Path):
     config_path = tmp_path / "config.yml"
     backup_root = tmp_path / "backups"
