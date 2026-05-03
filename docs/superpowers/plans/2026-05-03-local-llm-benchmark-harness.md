@@ -99,7 +99,7 @@ PYTHONPATH = "{{config_root}}"
 [tasks.sync]
 description = "Create the benchmark venv and install local package dependencies"
 run = [
-  "uv venv ${BENCH_VENV} --python 3.12.6",
+  "uv venv ${BENCH_VENV} --python 3.12.6 --allow-existing",
   "uv pip install --python ${BENCH_VENV}/bin/python -e .[dev]",
 ]
 
@@ -111,14 +111,14 @@ run = "${BENCH_VENV}/bin/python -m pytest -q"
 [tasks.install-vllm-mlx]
 description = "Install vllm-mlx into its isolated venv"
 run = [
-  "uv venv ${VLLM_MLX_VENV} --python 3.12.6",
+  "uv venv ${VLLM_MLX_VENV} --python 3.12.6 --allow-existing",
   "uv pip install --python ${VLLM_MLX_VENV}/bin/python git+https://github.com/waybarrios/vllm-mlx.git",
 ]
 
 [tasks.install-rapid-mlx]
 description = "Install rapid-mlx into its isolated venv"
 run = [
-  "uv venv ${RAPID_MLX_VENV} --python 3.12.6",
+  "uv venv ${RAPID_MLX_VENV} --python 3.12.6 --allow-existing",
   "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx",
 ]
 
