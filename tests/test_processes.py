@@ -120,6 +120,66 @@ time.sleep(30)
             os.kill(child_pid, 9)
 
 
+def test_managed_process_kills_child_group_members_that_ignore_sigterm(
+    tmp_path: Path,
+):
+    child_pid_path = tmp_path / "child.pid"
+    child_ready_path = tmp_path / "child.ready"
+    child_code = """
+import os
+import pathlib
+import signal
+import sys
+import time
+
+child_pid_path = pathlib.Path(sys.argv[1])
+child_ready_path = pathlib.Path(sys.argv[2])
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child_pid_path.write_text(str(os.getpid()))
+child_ready_path.write_text("ready")
+time.sleep(30)
+"""
+    parent_code = """
+import subprocess
+import sys
+
+subprocess.Popen([
+    sys.executable,
+    "-c",
+    sys.argv[1],
+    sys.argv[2],
+    sys.argv[3],
+])
+"""
+    managed = start_process(
+        name="parent",
+        command=[
+            sys.executable,
+            "-c",
+            parent_code,
+            child_code,
+            str(child_pid_path),
+            str(child_ready_path),
+        ],
+        log_path=tmp_path / "parent.log",
+        cwd=tmp_path,
+        env=os.environ,
+    )
+    child_pid = None
+    try:
+        _wait_until(lambda: child_ready_path.exists())
+        child_pid = int(child_pid_path.read_text())
+
+        result = managed.stop(timeout=1)
+
+        assert result["forced"] is True
+        _wait_until(lambda: not _pid_is_running(child_pid))
+    finally:
+        if child_pid is not None and _pid_is_running(child_pid):
+            os.kill(child_pid, 9)
+
+
 def test_wait_for_http_returns_ready_for_200(monkeypatch: pytest.MonkeyPatch):
     def get(url: str, timeout: int) -> httpx.Response:
         return httpx.Response(200, text="ready")

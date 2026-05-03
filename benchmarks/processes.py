@@ -29,19 +29,28 @@ class ManagedProcess:
     process: subprocess.Popen[str]
     log_path: Path
     process_group: bool = False
+    process_group_id: int | None = None
 
     def stop(self, timeout: float = 15) -> dict[str, object]:
         forced = False
+        process_group_id = self.process_group_id or self._process_group_id()
         if self.process.poll() is None:
-            if not self._signal_process_group(signal.SIGTERM):
+            if not self._signal_process_group(signal.SIGTERM, process_group_id):
                 self.process.terminate()
             try:
                 self.process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 forced = True
-                if not self._signal_process_group(signal.SIGKILL):
+                if not self._signal_process_group(signal.SIGKILL, process_group_id):
                     self.process.kill()
                 self.process.wait(timeout=timeout)
+        group_still_running = self._process_group_exists(
+            process_group_id
+        ) and not self._wait_for_process_group_exit(process_group_id, timeout)
+        if group_still_running:
+            forced = True
+            self._signal_process_group(signal.SIGKILL, process_group_id)
+            self._wait_for_process_group_exit(process_group_id, timeout)
         return {
             "name": self.name,
             "returncode": self.process.returncode,
@@ -49,16 +58,49 @@ class ManagedProcess:
             "log_path": str(self.log_path),
         }
 
-    def _signal_process_group(self, sig: int) -> bool:
+    def _process_group_id(self) -> int | None:
         if not self.process_group or os.name != "posix":
+            return None
+        try:
+            return os.getpgid(self.process.pid)
+        except ProcessLookupError:
+            return None
+        except OSError:
+            return None
+
+    def _signal_process_group(self, sig: int, process_group_id: int | None) -> bool:
+        if process_group_id is None or os.name != "posix":
             return False
         try:
-            os.killpg(os.getpgid(self.process.pid), sig)
+            os.killpg(process_group_id, sig)
         except ProcessLookupError:
             return True
         except OSError:
             return False
         return True
+
+    def _process_group_exists(self, process_group_id: int | None) -> bool:
+        if process_group_id is None or os.name != "posix":
+            return False
+        try:
+            os.killpg(process_group_id, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return False
+        return True
+
+    def _wait_for_process_group_exit(
+        self,
+        process_group_id: int | None,
+        timeout: float,
+    ) -> bool:
+        cleanup_deadline = time.monotonic() + timeout
+        while time.monotonic() < cleanup_deadline:
+            if not self._process_group_exists(process_group_id):
+                return True
+            time.sleep(0.05)
+        return not self._process_group_exists(process_group_id)
 
 
 def start_process(
@@ -93,12 +135,19 @@ def start_process(
         log_file.close()
         raise
     log_file.close()
+    process_group_id = None
+    if process_group:
+        try:
+            process_group_id = os.getpgid(process.pid)
+        except OSError:
+            process_group_id = None
     return ManagedProcess(
         name=name,
         command=command,
         process=process,
         log_path=log_path,
         process_group=process_group,
+        process_group_id=process_group_id,
     )
 
 
