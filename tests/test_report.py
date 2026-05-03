@@ -1,0 +1,24 @@
+from pathlib import Path
+
+from benchmarks.report import render_markdown_report, write_summary
+
+
+def test_render_markdown_report_contains_core_tables():
+    markdown = render_markdown_report(
+        {
+            "run_id": "run-1",
+            "api_results": [{"engine": "rapid-mlx", "model": "qwen3.5-4b", "probe": {"name": "chat", "ok": True}}],
+            "omp_results": [{"engine": "rapid-mlx", "model": "qwen3.5-4b", "task": "read_value", "ok": True}],
+        }
+    )
+
+    assert "# Local LLM Benchmark run-1" in markdown
+    assert "Direct API Results" in markdown
+    assert "OMP Harness Results" in markdown
+
+
+def test_write_summary_creates_json_and_markdown(tmp_path: Path):
+    paths = write_summary(tmp_path, {"run_id": "run-1", "api_results": [], "omp_results": []})
+
+    assert Path(paths["json"]).is_file()
+    assert Path(paths["markdown"]).is_file()
