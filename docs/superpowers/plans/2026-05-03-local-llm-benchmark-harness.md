@@ -2906,7 +2906,7 @@ git commit -m "feat: orchestrate local llm benchmarks"
 - Modify: `docs/superpowers/plans/2026-05-03-local-llm-benchmark-harness.md` only through checklist updates during execution.
 - Generated: `.venvs/`, `.cache/`, `models/`, `reports/`, `backups/`
 
-- [ ] **Step 1: Install Python engine venvs through mise**
+- [x] **Step 1: Install Python engine venvs through mise**
 
 Run:
 
@@ -2916,7 +2916,7 @@ mise run install-engines
 
 Expected: `.venvs/vllm-mlx/bin/vllm-mlx` and `.venvs/rapid-mlx/bin/rapid-mlx` exist.
 
-- [ ] **Step 2: Verify llama.cpp server is available**
+- [x] **Step 2: Verify llama.cpp server is available**
 
 Run:
 
@@ -2926,7 +2926,7 @@ llama-server --version
 
 Expected: prints llama.cpp version and Metal backend information.
 
-- [ ] **Step 3: Download GGUF model files into repo-local paths**
+- [x] **Step 3: Download GGUF model files into repo-local paths**
 
 Run:
 
@@ -2938,7 +2938,7 @@ curl -L --fail --output models/gguf/unsloth--Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_0.ggu
 
 Expected: both GGUF files exist under `models/gguf`.
 
-- [ ] **Step 4: Run 4B benchmark matrix**
+- [x] **Step 4: Run 4B benchmark matrix**
 
 Run:
 
@@ -2948,7 +2948,7 @@ mise run bench-fast
 
 Expected: report files appear under `reports/benchmarks/summary/`, and every installable engine records either successful results or a clear failure.
 
-- [ ] **Step 5: Inspect the Markdown report**
+- [x] **Step 5: Inspect the Markdown report**
 
 Run:
 
@@ -2958,7 +2958,7 @@ ls -t reports/benchmarks/summary/*.md | head -1
 
 Open the newest file and confirm it includes direct API results, OMP task results, tool metrics, and Snake game validator output.
 
-- [ ] **Step 6: Commit code only**
+- [x] **Step 6: Commit code only**
 
 Run:
 
@@ -2969,6 +2969,8 @@ git commit -m "feat: run first local llm benchmark"
 ```
 
 Expected: source files and config changes commit; generated model/cache/report directories stay untracked.
+
+Task 10 execution note: `local-llm-20260503-132127` is the first usable 4B matrix. All three engines passed direct OpenAI-compatible probes. `vllm-mlx` passed all six OMP tasks, including the Snake game validator, with tool counts `[1, 1, 3, 5, 10, 20]`. `rapid-mlx` and `llama.cpp` passed direct probes but produced zero OMP tool executions and failed all OMP task validators. The run report is generated at `reports/benchmarks/summary/local-llm-20260503-132127.md`.
 
 ## Task 11: Full 4B/9B Benchmark And Recommendation
 
