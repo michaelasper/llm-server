@@ -17,13 +17,21 @@ def test_filter_pairs_by_model():
 
 
 def test_engine_environment_keeps_engine_cache_repo_local(tmp_path):
-    base_env = {"HOME": "/Users/example", "PROJECT_ROOT": str(tmp_path), "HF_HOME": "existing"}
+    base_env = {
+        "HOME": "/Users/example",
+        "PROJECT_ROOT": str(tmp_path),
+        "HF_HOME": "/Users/example/.cache/huggingface",
+        "HF_HUB_CACHE": "/Users/example/.cache/huggingface/hub",
+        "LLAMA_CACHE": "/Users/example/.cache/llama.cpp",
+    }
 
     env = engine_environment(base_env)
 
     assert env["HOME"] == str(tmp_path / ".cache" / "engine-home")
     assert env["XDG_CACHE_HOME"] == str(tmp_path / ".cache")
-    assert env["HF_HOME"] == "existing"
+    assert env["HF_HOME"] == str(tmp_path / ".cache" / "huggingface")
+    assert env["HF_HUB_CACHE"] == str(tmp_path / ".cache" / "huggingface" / "hub")
+    assert env["LLAMA_CACHE"] == str(tmp_path / ".cache" / "llama.cpp")
     assert base_env["HOME"] == "/Users/example"
 
 

@@ -41,6 +41,9 @@ def engine_environment(base_env: Mapping[str, str]) -> dict[str, str]:
     cache_root = project_root / ".cache"
     env["HOME"] = str(cache_root / "engine-home")
     env["XDG_CACHE_HOME"] = str(cache_root)
+    env["HF_HOME"] = str(cache_root / "huggingface")
+    env["HF_HUB_CACHE"] = str(cache_root / "huggingface" / "hub")
+    env["LLAMA_CACHE"] = str(cache_root / "llama.cpp")
     return env
 
 
