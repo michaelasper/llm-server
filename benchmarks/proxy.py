@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request, Response
+from starlette.responses import StreamingResponse
 
 HOP_BY_HOP_HEADERS = {
     "connection",
@@ -35,9 +36,18 @@ def classify_proxy_payload(payload: dict[str, Any]) -> dict[str, int]:
     tools = payload.get("tools")
     choices = payload.get("choices", [])
     assistant_tool_calls = 0
+    if not isinstance(choices, list):
+        choices = []
     for choice in choices:
+        if not isinstance(choice, dict):
+            continue
         message = choice.get("message", {})
-        calls = message.get("tool_calls")
+        delta = choice.get("delta", {})
+        calls = []
+        if isinstance(message, dict) and isinstance(message.get("tool_calls"), list):
+            calls.extend(message["tool_calls"])
+        if isinstance(delta, dict) and isinstance(delta.get("tool_calls"), list):
+            calls.extend(delta["tool_calls"])
         if isinstance(calls, list):
             assistant_tool_calls += len(calls)
     return {
@@ -61,34 +71,65 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
         body = await request.body()
         request_json = _decode_json_body(body)
         target_url = f"{target_base_url.rstrip('/')}/{path}"
+        request_headers = dict(request.headers)
 
-        async with httpx.AsyncClient(timeout=None) as client:
-            upstream = await client.request(
-                request.method,
-                target_url,
-                params=request.query_params,
-                content=body,
-                headers=_forward_headers(dict(request.headers)),
+        upstream_args = {
+            "method": request.method,
+            "url": target_url,
+            "params": request.query_params,
+            "content": body,
+            "headers": _forward_headers(request_headers),
+        }
+        if _is_streaming_request(request_json, request_headers):
+            client = httpx.AsyncClient(timeout=None)
+            stream_context = client.stream(**upstream_args)
+            upstream = await stream_context.__aenter__()
+            chunks: list[bytes] = []
+
+            async def stream_chunks():
+                try:
+                    async for chunk in upstream.aiter_raw():
+                        chunks.append(chunk)
+                        yield chunk
+                finally:
+                    try:
+                        _append_trace(
+                            trace_path=trace_path,
+                            started=started,
+                            request=request,
+                            request_headers=request_headers,
+                            request_json=request_json,
+                            status_code=upstream.status_code,
+                            response_headers=dict(upstream.headers),
+                            response_body=b"".join(chunks),
+                        )
+                    finally:
+                        await stream_context.__aexit__(None, None, None)
+                        await client.aclose()
+
+            return StreamingResponse(
+                stream_chunks(),
+                status_code=upstream.status_code,
+                headers=_response_headers(dict(upstream.headers)),
+                media_type=upstream.headers.get("content-type"),
             )
 
-        response_json = _decode_response_json(upstream)
-        append_jsonl(
-            trace_path,
-            {
-                "path": "/" + path,
-                "method": request.method,
-                "status_code": upstream.status_code,
-                "elapsed_seconds": time.monotonic() - started,
-                "request_headers": redact_headers(dict(request.headers)),
-                "request_metrics": classify_proxy_payload(request_json or {}),
-                "response_metrics": classify_proxy_payload(response_json or {}),
-                "request_json": request_json,
-                "response_json": response_json,
-                "response_text_prefix": upstream.text[:2000] if response_json is None else "",
-            },
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream(**upstream_args) as upstream:
+                response_body = b"".join([chunk async for chunk in upstream.aiter_raw()])
+
+        _append_trace(
+            trace_path=trace_path,
+            started=started,
+            request=request,
+            request_headers=request_headers,
+            request_json=request_json,
+            status_code=upstream.status_code,
+            response_headers=dict(upstream.headers),
+            response_body=response_body,
         )
         return Response(
-            content=upstream.content,
+            content=response_body,
             status_code=upstream.status_code,
             headers=_response_headers(dict(upstream.headers)),
             media_type=upstream.headers.get("content-type"),
@@ -102,15 +143,7 @@ def _decode_json_body(body: bytes) -> dict[str, Any] | None:
         return None
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _decode_response_json(response: httpx.Response) -> dict[str, Any] | None:
-    try:
-        payload = response.json()
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -125,3 +158,83 @@ def _response_headers(headers: dict[str, str]) -> dict[str, str]:
         for key, value in headers.items()
         if key.lower() not in HOP_BY_HOP_HEADERS and key.lower() != "content-encoding"
     }
+
+
+def _is_streaming_request(request_json: dict[str, Any] | None, headers: dict[str, str]) -> bool:
+    if request_json and request_json.get("stream") is True:
+        return True
+    accept = headers.get("accept", "")
+    return "text/event-stream" in accept.lower()
+
+
+def _append_trace(
+    *,
+    trace_path: Path,
+    started: float,
+    request: Request,
+    request_headers: dict[str, str],
+    request_json: dict[str, Any] | None,
+    status_code: int,
+    response_headers: dict[str, str],
+    response_body: bytes,
+) -> None:
+    response_text = _decode_text(response_body)
+    response_json = _decode_json_body(response_body)
+    response_metrics = _classify_response_body(response_body, response_headers)
+    append_jsonl(
+        trace_path,
+        {
+            "path": request.url.path,
+            "method": request.method,
+            "status_code": status_code,
+            "elapsed_seconds": time.monotonic() - started,
+            "request_headers": redact_headers(request_headers),
+            "request_metrics": classify_proxy_payload(request_json or {}),
+            "response_metrics": response_metrics,
+            "request_json": request_json,
+            "response_json": response_json,
+            "response_text_prefix": response_text[:2000] if response_text and response_json is None else "",
+        },
+    )
+
+
+def _classify_response_body(body: bytes, headers: dict[str, str]) -> dict[str, int]:
+    content_type = headers.get("content-type", "")
+    if "text/event-stream" in content_type.lower():
+        return _classify_sse_body(body)
+    return classify_proxy_payload(_decode_json_body(body) or {})
+
+
+def _classify_sse_body(body: bytes) -> dict[str, int]:
+    text = _decode_text(body)
+    if text is None:
+        return {"tool_definitions": 0, "assistant_tool_calls": 0}
+    metrics = {"tool_definitions": 0, "assistant_tool_calls": 0}
+    for line in text.splitlines():
+        if not line.startswith("data:"):
+            continue
+        data = line.removeprefix("data:").strip()
+        if not data or data == "[DONE]":
+            continue
+        payload = _decode_json_text(data)
+        if payload is None:
+            continue
+        chunk_metrics = classify_proxy_payload(payload)
+        metrics["tool_definitions"] += chunk_metrics["tool_definitions"]
+        metrics["assistant_tool_calls"] += chunk_metrics["assistant_tool_calls"]
+    return metrics
+
+
+def _decode_json_text(text: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _decode_text(body: bytes) -> str | None:
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        return None

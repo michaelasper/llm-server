@@ -1,6 +1,8 @@
+import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from benchmarks.proxy import classify_proxy_payload, create_proxy_app, redact_headers
 
@@ -21,6 +23,102 @@ def test_classify_proxy_payload_counts_assistant_tool_calls():
     assert classify_proxy_payload(payload)["assistant_tool_calls"] == 1
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"choices": "bad"},
+        {"choices": [None]},
+        {"choices": ["bad"]},
+        {"choices": [{"message": "bad"}]},
+        {"choices": [{"message": {"tool_calls": "bad"}}]},
+    ],
+)
+def test_classify_proxy_payload_ignores_malformed_choices(payload):
+    assert classify_proxy_payload(payload)["assistant_tool_calls"] == 0
+
+
 def test_create_proxy_app_requires_keyword_arguments():
     with pytest.raises(TypeError):
         create_proxy_app("http://127.0.0.1:8000", Path("trace.jsonl"))
+
+
+def test_proxy_handles_invalid_json_and_utf8_without_crashing(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    app = create_proxy_app(target_base_url="http://upstream.test", trace_path=trace_path)
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: _FakeAsyncClient(_FakeResponse([b"\xff"])))
+
+    response = TestClient(app).post("/v1/chat/completions", content=b"\xff")
+
+    assert response.status_code == 200
+    assert response.content == b"\xff"
+    trace = json.loads(trace_path.read_text().splitlines()[0])
+    assert trace["request_json"] is None
+    assert trace["response_json"] is None
+    assert trace["response_text_prefix"] == ""
+
+
+def test_streaming_proxy_passes_chunks_and_writes_trace(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    chunks = [
+        b'data: {"choices":[{"delta":{"tool_calls":[{"id":"call_1"}]}}]}\n\n',
+        b'data: {"choices":[{"message":{"tool_calls":[{"id":"call_2"}]}}]}\n\n',
+    ]
+    app = create_proxy_app(target_base_url="http://upstream.test", trace_path=trace_path)
+    fake_client = _FakeAsyncClient(_FakeResponse(chunks, headers={"content-type": "text/event-stream"}))
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: fake_client)
+
+    with TestClient(app).stream(
+        "POST",
+        "/v1/chat/completions",
+        json={"stream": True, "tools": [{"type": "function"}]},
+    ) as response:
+        body = b"".join(response.iter_bytes())
+
+    assert response.status_code == 200
+    assert body == b"".join(chunks)
+    assert fake_client.used_stream
+    trace = json.loads(trace_path.read_text().splitlines()[0])
+    assert trace["response_text_prefix"] == b"".join(chunks).decode()
+    assert trace["request_metrics"]["tool_definitions"] == 1
+    assert trace["response_metrics"]["assistant_tool_calls"] == 2
+
+
+class _FakeAsyncClient:
+    def __init__(self, response):
+        self.response = response
+        self.used_stream = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return None
+
+    async def aclose(self):
+        return None
+
+    def stream(self, *args, **kwargs):
+        self.used_stream = True
+        return _FakeStreamContext(self.response)
+
+
+class _FakeStreamContext:
+    def __init__(self, response):
+        self.response = response
+
+    async def __aenter__(self):
+        return self.response
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return None
+
+
+class _FakeResponse:
+    def __init__(self, chunks, status_code=200, headers=None):
+        self._chunks = chunks
+        self.status_code = status_code
+        self.headers = headers or {}
+
+    async def aiter_raw(self):
+        for chunk in self._chunks:
+            yield chunk

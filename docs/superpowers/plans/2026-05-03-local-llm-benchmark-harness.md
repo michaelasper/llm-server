@@ -1105,6 +1105,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request, Response
+from starlette.responses import StreamingResponse
 
 
 def redact_headers(headers: dict[str, str]) -> dict[str, str]:
@@ -1119,11 +1120,17 @@ def classify_proxy_payload(payload: dict[str, Any]) -> dict[str, int]:
     tools = payload.get("tools")
     choices = payload.get("choices", [])
     assistant_tool_calls = 0
+    if not isinstance(choices, list):
+        choices = []
     for choice in choices:
+        if not isinstance(choice, dict):
+            continue
         message = choice.get("message", {})
-        calls = message.get("tool_calls")
-        if isinstance(calls, list):
-            assistant_tool_calls += len(calls)
+        delta = choice.get("delta", {})
+        if isinstance(message, dict) and isinstance(message.get("tool_calls"), list):
+            assistant_tool_calls += len(message["tool_calls"])
+        if isinstance(delta, dict) and isinstance(delta.get("tool_calls"), list):
+            assistant_tool_calls += len(delta["tool_calls"])
     return {
         "tool_definitions": len(tools) if isinstance(tools, list) else 0,
         "assistant_tool_calls": assistant_tool_calls,
@@ -1143,53 +1150,91 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
     async def proxy(path: str, request: Request) -> Response:
         started = time.monotonic()
         body = await request.body()
-        request_json: dict[str, Any] | None = None
-        if body:
-            try:
-                request_json = json.loads(body)
-            except Exception:
-                request_json = None
+        request_json = _decode_json_body(body)
         url = f"{target_base_url.rstrip('/')}/{path}"
-        async with httpx.AsyncClient(timeout=None) as client:
-            upstream = await client.request(
-                request.method,
-                url,
-                params=request.query_params,
-                content=body,
-                headers={
-                    key: value
-                    for key, value in request.headers.items()
-                    if key.lower() not in {"host", "content-length"}
-                },
-            )
-        response_json: dict[str, Any] | None = None
-        try:
-            response_json = upstream.json()
-        except Exception:
-            response_json = None
-        append_jsonl(
-            trace_path,
-            {
-                "path": "/" + path,
-                "method": request.method,
-                "status_code": upstream.status_code,
-                "elapsed_seconds": time.monotonic() - started,
-                "request_headers": redact_headers(dict(request.headers)),
-                "request_metrics": classify_proxy_payload(request_json or {}),
-                "response_metrics": classify_proxy_payload(response_json or {}),
-                "request_json": request_json,
-                "response_json": response_json,
-                "response_text_prefix": upstream.text[:2000] if response_json is None else "",
+        request_headers = dict(request.headers)
+        upstream_args = {
+            "method": request.method,
+            "url": url,
+            "params": request.query_params,
+            "content": body,
+            "headers": {
+                key: value
+                for key, value in request_headers.items()
+                if key.lower() not in {"connection", "content-length", "host", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
             },
-        )
+        }
+        if request_json and request_json.get("stream") is True:
+            client = httpx.AsyncClient(timeout=None)
+            stream_context = client.stream(**upstream_args)
+            upstream = await stream_context.__aenter__()
+            chunks: list[bytes] = []
+
+            async def stream_chunks():
+                try:
+                    async for chunk in upstream.aiter_raw():
+                        chunks.append(chunk)
+                        yield chunk
+                finally:
+                    try:
+                        append_jsonl(trace_path, build_trace_record(request, request_headers, request_json, upstream, b"".join(chunks), started))
+                    finally:
+                        await stream_context.__aexit__(None, None, None)
+                        await client.aclose()
+
+            return StreamingResponse(
+                stream_chunks(),
+                status_code=upstream.status_code,
+                headers={key: value for key, value in upstream.headers.items() if key.lower() != "content-encoding"},
+                media_type=upstream.headers.get("content-type"),
+            )
+
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream(**upstream_args) as upstream:
+                response_body = b"".join([chunk async for chunk in upstream.aiter_raw()])
+        append_jsonl(trace_path, build_trace_record(request, request_headers, request_json, upstream, response_body, started))
         return Response(
-            content=upstream.content,
+            content=response_body,
             status_code=upstream.status_code,
             headers={key: value for key, value in upstream.headers.items() if key.lower() != "content-encoding"},
             media_type=upstream.headers.get("content-type"),
         )
 
     return app
+
+
+def _decode_json_body(body: bytes) -> dict[str, Any] | None:
+    if not body:
+        return None
+    try:
+        payload = json.loads(body)
+    except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def build_trace_record(request: Request, request_headers: dict[str, str], request_json: dict[str, Any] | None, upstream: httpx.Response, response_body: bytes, started: float) -> dict[str, Any]:
+    response_json = _decode_json_body(response_body)
+    response_text = _decode_text(response_body)
+    return {
+        "path": request.url.path,
+        "method": request.method,
+        "status_code": upstream.status_code,
+        "elapsed_seconds": time.monotonic() - started,
+        "request_headers": redact_headers(request_headers),
+        "request_metrics": classify_proxy_payload(request_json or {}),
+        "response_metrics": classify_proxy_payload(response_json or {}),
+        "request_json": request_json,
+        "response_json": response_json,
+        "response_text_prefix": response_text[:2000] if response_text and response_json is None else "",
+    }
+
+
+def _decode_text(body: bytes) -> str | None:
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 ```
 
 - [ ] **Step 4: Run proxy tests**
