@@ -14,7 +14,13 @@ def test_render_markdown_report_contains_core_tables():
 
     assert "# Local LLM Benchmark run-1" in markdown
     assert "Direct API Results" in markdown
+    assert "| Engine | Model | Probe | Result | Shape | Status | Tokens | tok/s | TTFT | Error |" in markdown
     assert "OMP Harness Results" in markdown
+    assert "| Engine | Model | Task | Result | Tools | Tool Count | Validation | Seconds | Snake Result |" in markdown
+    assert (
+        "Use this report to compare direct API compatibility, tool-call shape, OMP task success, tool usage, "
+        "and Snake generation before selecting an engine for the next trial."
+    ) in markdown
 
 
 def test_write_summary_creates_json_and_markdown(tmp_path: Path):
