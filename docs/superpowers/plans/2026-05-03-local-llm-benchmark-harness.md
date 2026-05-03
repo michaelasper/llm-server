@@ -2155,22 +2155,23 @@ def patch_omp_config(
     backup_root: Path = Path("backups/omp"),
     diff_root: Path = Path("reports/benchmarks"),
 ) -> dict[str, str]:
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     before = config_path.read_text() if config_path.exists() else ""
     data = yaml.safe_load(before) if before.strip() else {}
     if not isinstance(data, dict):
         data = {}
-    providers = data.setdefault("providers", {})
-    enabled = data.setdefault("enabledModels", [])
-    order = data.setdefault("modelProviderOrder", [])
+    providers = _mapping_setting(data, "providers")
+    enabled = _list_setting(data, "enabledModels")
+    order = _list_setting(data, "modelProviderOrder")
     for engine, model, base_url in entries:
         provider_name = f"bench-{engine.name}"
-        providers[provider_name] = build_provider_config(engine, model, base_url)
+        providers[provider_name] = _merge_provider_model(
+            existing=providers.get(provider_name),
+            provider=build_provider_config(engine, model, base_url),
+        )
         enabled_model = f"{provider_name}/{model.name}"
-        if enabled_model not in enabled:
-            enabled.append(enabled_model)
-        if provider_name not in order:
-            order.append(provider_name)
+        enabled[:] = _dedupe([*enabled, enabled_model])
+        order[:] = _dedupe([*order, provider_name])
     after = yaml.safe_dump(data, sort_keys=False)
     backup_root.mkdir(parents=True, exist_ok=True)
     diff_root.mkdir(parents=True, exist_ok=True)
@@ -2193,6 +2194,53 @@ def patch_omp_config(
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(after)
     return {"backup_path": str(backup_path), "diff_path": str(diff_path)}
+
+
+def _mapping_setting(data: dict[str, Any], key: str) -> dict[str, Any]:
+    value = data.setdefault(key, {})
+    if not isinstance(value, dict):
+        value = {}
+        data[key] = value
+    return value
+
+
+def _list_setting(data: dict[str, Any], key: str) -> list[Any]:
+    value = data.setdefault(key, [])
+    if not isinstance(value, list):
+        value = []
+        data[key] = value
+    return value
+
+
+def _merge_provider_model(existing: Any, provider: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(existing, dict):
+        return provider
+    merged = {**existing, **{key: value for key, value in provider.items() if key != "models"}}
+    existing_models = existing.get("models", [])
+    if not isinstance(existing_models, list):
+        existing_models = []
+    model_by_id: dict[str, dict[str, Any]] = {}
+    model_order: list[str] = []
+    for item in existing_models:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        model_by_id[item["id"]] = item
+        if item["id"] not in model_order:
+            model_order.append(item["id"])
+    for item in provider["models"]:
+        model_by_id[item["id"]] = item
+        if item["id"] not in model_order:
+            model_order.append(item["id"])
+    merged["models"] = [model_by_id[model_id] for model_id in model_order]
+    return merged
+
+
+def _dedupe(values: list[Any]) -> list[Any]:
+    deduped: list[Any] = []
+    for value in values:
+        if value not in deduped:
+            deduped.append(value)
+    return deduped
 ```
 
 - [ ] **Step 4: Implement OMP runner helpers**
@@ -2213,31 +2261,115 @@ from benchmarks.omp_tasks import create_task_workspace, prompt_for_task, validat
 
 
 def parse_omp_json_output(output: str) -> dict[str, Any]:
-    try:
-        payload = json.loads(output)
-    except Exception:
+    events = _load_json_events(output)
+    if not events:
         return {
             "json_ok": False,
             "tool_execution_count": 0,
             "tool_names": [],
             "final_text": output,
         }
-    messages = payload.get("messages", [])
+
     tool_names: list[str] = []
     final_text = ""
-    for message in messages:
-        if message.get("type") in {"tool_use", "tool"} and message.get("name"):
-            tool_names.append(message["name"])
-        if message.get("type") in {"final", "assistant"} and message.get("content"):
-            final_text = message["content"]
+    for event in events:
+        if isinstance(event, dict):
+            tool_name = _tool_name_from_event(event)
+            if tool_name:
+                tool_names.append(tool_name)
+            content = _final_text_from_event(event)
+            if content:
+                final_text = content
+        messages = event.get("messages", []) if isinstance(event, dict) else []
+        if not isinstance(messages, list):
+            continue
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            tool_name = _tool_name_from_message(message)
+            if tool_name:
+                tool_names.append(tool_name)
+            content = _final_text_from_message(message)
+            if content:
+                final_text = content
+
     if not final_text:
-        final_text = payload.get("content", "") or payload.get("text", "")
+        for event in reversed(events):
+            if isinstance(event, dict):
+                final_text = event.get("content", "") or event.get("text", "") or event.get("output", "")
+                if final_text:
+                    break
     return {
         "json_ok": True,
         "tool_execution_count": len(tool_names),
         "tool_names": tool_names,
         "final_text": final_text,
     }
+
+
+def _load_json_events(output: str) -> list[dict[str, Any] | list[Any]]:
+    try:
+        payload = json.loads(output)
+    except (TypeError, json.JSONDecodeError):
+        payload = None
+    if isinstance(payload, dict):
+        return [payload]
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, (dict, list))]
+    events: list[dict[str, Any] | list[Any]] = []
+    for line in reversed(output.splitlines()):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            event = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, (dict, list)):
+            events.append(event)
+    events.reverse()
+    return events
+
+
+def _tool_name_from_event(event: dict[str, Any]) -> str:
+    if event.get("type") in {"tool_execution_start", "tool_execution_end", "tool_use", "tool"}:
+        name = event.get("toolName") or event.get("name") or event.get("tool_name")
+        return name if isinstance(name, str) else ""
+    return ""
+
+
+def _final_text_from_event(event: dict[str, Any]) -> str:
+    if event.get("type") in {"message_update", "message_end"} and isinstance(event.get("message"), dict):
+        return _text_from_content(event["message"].get("content"))
+    return ""
+
+
+def _tool_name_from_message(message: dict[str, Any]) -> str:
+    if message.get("type") in {"tool_use", "tool"}:
+        name = message.get("name") or message.get("toolName") or message.get("tool_name")
+        return name if isinstance(name, str) else ""
+    return ""
+
+
+def _final_text_from_message(message: dict[str, Any]) -> str:
+    if message.get("type") in {"final", "assistant"} or message.get("role") == "assistant":
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        return message.get("text", "") or _text_from_content(content)
+    return ""
+
+
+def _text_from_content(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return "".join(
+        item["text"]
+        for item in content
+        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
+    )
 
 
 def run_omp_task(
@@ -2263,14 +2395,36 @@ def run_omp_task(
         prompt_for_task(task_name),
     ]
     started = time.monotonic()
-    completed = subprocess.run(
-        command,
-        cwd=workspace,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout_seconds,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=workspace,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout_seconds,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        elapsed = time.monotonic() - started
+        stdout = getattr(exc, "output", "") or ""
+        stderr = getattr(exc, "stderr", "") or str(exc)
+        parsed = parse_omp_json_output(stdout)
+        return {
+            "engine": engine.name,
+            "model": model.name,
+            "task": task_name,
+            "command": command,
+            "workspace": str(workspace),
+            "session_dir": str(session_dir),
+            "elapsed_seconds": elapsed,
+            "exit_code": None,
+            "stdout": stdout,
+            "stderr": stderr,
+            "parsed": parsed,
+            "validation": {"ok": False, "skipped": True, "reason": "omp subprocess failed"},
+            "error": {"type": type(exc).__name__, "message": str(exc)},
+            "ok": False,
+        }
     elapsed = time.monotonic() - started
     parsed = parse_omp_json_output(completed.stdout)
     validation = validate_task(task_name, workspace, parsed["final_text"])

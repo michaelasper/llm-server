@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -32,6 +33,35 @@ def test_parse_omp_json_output_counts_tool_events():
 
     parsed = parse_omp_json_output(output)
 
+    assert parsed["tool_execution_count"] == 2
+    assert parsed["tool_names"] == ["read", "bash"]
+    assert parsed["final_text"] == "done"
+
+
+def test_parse_omp_json_output_reads_jsonl_tool_events_and_final_message_text():
+    output = "\n".join(
+        [
+            json.dumps({"type": "session_start"}),
+            json.dumps({"type": "tool_execution_start", "toolName": "read"}),
+            json.dumps({"type": "tool_execution_end", "name": "bash"}),
+            json.dumps(
+                {
+                    "type": "message_update",
+                    "message": {"content": [{"type": "text", "text": "partial"}]},
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "message_end",
+                    "message": {"content": [{"type": "text", "text": "done"}]},
+                }
+            ),
+        ]
+    )
+
+    parsed = parse_omp_json_output(output)
+
+    assert parsed["json_ok"] is True
     assert parsed["tool_execution_count"] == 2
     assert parsed["tool_names"] == ["read", "bash"]
     assert parsed["final_text"] == "done"
@@ -81,6 +111,63 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
     assert "+  bench-bench-engine:" in Path(result["diff_path"]).read_text()
 
 
+def test_patch_omp_config_upserts_models_for_existing_bench_provider(tmp_path: Path):
+    config_path = tmp_path / "config.yml"
+    backup_root = tmp_path / "backups"
+    diff_root = tmp_path / "diffs"
+    engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    small = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+    large = ModelConfig("qwen3.5-9b", "mlx-ref-9b", "gguf/repo", "file-9b.gguf", Path("file-9b.gguf"), 16384)
+
+    patch_omp_config(
+        entries=[(engine, small, "http://127.0.0.1:8211/v1")],
+        config_path=config_path,
+        backup_root=backup_root,
+        diff_root=diff_root,
+    )
+    patch_omp_config(
+        entries=[(engine, large, "http://127.0.0.1:8211/v1")],
+        config_path=config_path,
+        backup_root=backup_root,
+        diff_root=diff_root,
+    )
+
+    patched = yaml.safe_load(config_path.read_text())
+    provider = patched["providers"]["bench-bench-engine"]
+    assert [model["id"] for model in provider["models"]] == ["qwen3.5-4b", "qwen3.5-9b"]
+    assert patched["enabledModels"].count("bench-bench-engine/qwen3.5-4b") == 1
+    assert patched["enabledModels"].count("bench-bench-engine/qwen3.5-9b") == 1
+    assert patched["modelProviderOrder"].count("bench-bench-engine") == 1
+
+
+def test_patch_omp_config_uses_unique_backup_and_diff_paths_for_rapid_calls(tmp_path: Path):
+    config_path = tmp_path / "config.yml"
+    backup_root = tmp_path / "backups"
+    diff_root = tmp_path / "diffs"
+    engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+
+    first = patch_omp_config(
+        entries=[(engine, model, "http://127.0.0.1:8211/v1")],
+        config_path=config_path,
+        backup_root=backup_root,
+        diff_root=diff_root,
+    )
+    second = patch_omp_config(
+        entries=[(engine, model, "http://127.0.0.1:8211/v1")],
+        config_path=config_path,
+        backup_root=backup_root,
+        diff_root=diff_root,
+    )
+
+    assert first["backup_path"] != second["backup_path"]
+    assert first["diff_path"] != second["diff_path"]
+    assert Path(first["backup_path"]).exists()
+    assert Path(second["backup_path"]).exists()
+    assert Path(first["diff_path"]).exists()
+    assert Path(second["diff_path"]).exists()
+
+
 def test_parse_omp_json_output_handles_plain_text():
     parsed = parse_omp_json_output("plain answer")
 
@@ -121,3 +208,53 @@ def test_run_omp_task_uses_isolated_subprocess_arguments(monkeypatch, tmp_path: 
     assert kwargs["cwd"] == tmp_path / "workspaces" / "bench-engine-qwen3.5-4b" / "read_value"
     assert kwargs["timeout"] == 30
     assert result["ok"] is True
+
+
+def test_run_omp_task_returns_structured_result_on_timeout(monkeypatch, tmp_path: Path):
+    engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+
+    def fake_subprocess_run(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"], output="partial stdout", stderr="partial stderr")
+
+    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_subprocess_run)
+
+    result = run_omp_task(
+        engine=engine,
+        model=model,
+        task_name="read_value",
+        run_root=tmp_path,
+        timeout_seconds=1,
+    )
+
+    assert result["ok"] is False
+    assert result["exit_code"] is None
+    assert result["error"]["type"] == "TimeoutExpired"
+    assert result["stdout"] == "partial stdout"
+    assert result["stderr"] == "partial stderr"
+    assert result["validation"]["ok"] is False
+    assert result["validation"]["skipped"] is True
+
+
+def test_run_omp_task_returns_structured_result_when_omp_missing(monkeypatch, tmp_path: Path):
+    engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+
+    def fake_subprocess_run(command, **kwargs):
+        raise FileNotFoundError("omp")
+
+    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_subprocess_run)
+
+    result = run_omp_task(
+        engine=engine,
+        model=model,
+        task_name="read_value",
+        run_root=tmp_path,
+        timeout_seconds=1,
+    )
+
+    assert result["ok"] is False
+    assert result["exit_code"] is None
+    assert result["error"]["type"] == "FileNotFoundError"
+    assert result["validation"]["ok"] is False
+    assert result["validation"]["skipped"] is True
