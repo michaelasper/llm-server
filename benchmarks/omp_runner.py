@@ -78,7 +78,7 @@ def run_omp_task(
         "--session-dir",
         str(session_dir),
         "--model",
-        f"bench-{engine.name}/{model.name}",
+        f"bench-{engine.name}/{engine.served_model_name(model)}",
         "--thinking=low",
         prompt_for_task(task_name),
     ]

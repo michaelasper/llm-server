@@ -41,8 +41,11 @@ class EngineConfig:
     executable: Path
     args: tuple[str, ...]
 
+    def served_model_name(self, model: ModelConfig) -> str:
+        return f"{self.name}-{model.name}"
+
     def command(self, *, host: str, model: ModelConfig) -> list[str]:
-        served_model = f"{self.name}-{model.name}"
+        served_model = self.served_model_name(model)
         values = {
             "host": host,
             "port": str(self.port),
@@ -78,7 +81,7 @@ class BenchmarkConfig:
                         engine=engine,
                         model=model,
                         model_ref=model.ref_for_kind(engine.kind),
-                        served_model=f"{engine.name}-{model.name}",
+                        served_model=engine.served_model_name(model),
                     )
                 )
         return pairs

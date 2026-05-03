@@ -16,6 +16,7 @@ OMP_MODELS_PATH = Path.home() / ".omp" / "agent" / "models.yml"
 
 
 def build_provider_config(engine: EngineConfig, model: ModelConfig, base_url: str) -> dict[str, Any]:
+    served_model = engine.served_model_name(model)
     return {
         "baseUrl": base_url,
         "api": "openai-completions",
@@ -27,7 +28,7 @@ def build_provider_config(engine: EngineConfig, model: ModelConfig, base_url: st
         },
         "models": [
             {
-                "id": model.name,
+                "id": served_model,
                 "name": f"{engine.name} {model.name}",
                 "input": ["text"],
                 "contextWindow": model.context_window,
@@ -63,7 +64,7 @@ def patch_omp_config(
             provider=build_provider_config(engine, model, base_url),
         )
 
-        enabled_model = f"{provider_name}/{model.name}"
+        enabled_model = f"{provider_name}/{engine.served_model_name(model)}"
         enabled[:] = _dedupe([*enabled, enabled_model])
         order[:] = _dedupe([*order, provider_name])
 

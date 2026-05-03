@@ -17,7 +17,7 @@ def test_build_provider_config_contains_openai_completion_provider():
 
     assert provider["baseUrl"] == "http://127.0.0.1:8211/v1"
     assert provider["api"] == "openai-completions"
-    assert provider["models"][0]["id"] == "qwen3.5-4b"
+    assert provider["models"][0]["id"] == "bench-engine-qwen3.5-4b"
 
 
 def test_parse_omp_json_output_counts_tool_events():
@@ -126,7 +126,7 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
     assert patched_models["providers"]["openai"]["api"] == "openai-chat"
     assert patched_models["providers"]["bench-bench-engine"]["baseUrl"] == "http://127.0.0.1:8211/v1"
     assert "openai/gpt-4.1" in patched["enabledModels"]
-    assert "bench-bench-engine/qwen3.5-4b" in patched["enabledModels"]
+    assert "bench-bench-engine/bench-engine-qwen3.5-4b" in patched["enabledModels"]
     assert patched["modelProviderOrder"] == ["openai", "bench-bench-engine"]
     assert Path(result["config_backup_path"]).read_text() == yaml.safe_dump(
         {
@@ -147,7 +147,7 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
         sort_keys=False,
     )
     assert "+  bench-bench-engine:" in Path(result["models_diff_path"]).read_text()
-    assert "+- bench-bench-engine/qwen3.5-4b" in Path(result["config_diff_path"]).read_text()
+    assert "+- bench-bench-engine/bench-engine-qwen3.5-4b" in Path(result["config_diff_path"]).read_text()
 
 
 def test_patch_omp_config_upserts_models_for_existing_bench_provider(tmp_path: Path):
@@ -177,9 +177,12 @@ def test_patch_omp_config_upserts_models_for_existing_bench_provider(tmp_path: P
     patched = yaml.safe_load(config_path.read_text())
     patched_models = yaml.safe_load(models_path.read_text())
     provider = patched_models["providers"]["bench-bench-engine"]
-    assert [model["id"] for model in provider["models"]] == ["qwen3.5-4b", "qwen3.5-9b"]
-    assert patched["enabledModels"].count("bench-bench-engine/qwen3.5-4b") == 1
-    assert patched["enabledModels"].count("bench-bench-engine/qwen3.5-9b") == 1
+    assert [model["id"] for model in provider["models"]] == [
+        "bench-engine-qwen3.5-4b",
+        "bench-engine-qwen3.5-9b",
+    ]
+    assert patched["enabledModels"].count("bench-bench-engine/bench-engine-qwen3.5-4b") == 1
+    assert patched["enabledModels"].count("bench-bench-engine/bench-engine-qwen3.5-9b") == 1
     assert patched["modelProviderOrder"].count("bench-bench-engine") == 1
 
 
@@ -256,7 +259,7 @@ def test_run_omp_task_uses_isolated_subprocess_arguments(monkeypatch, tmp_path: 
     command, kwargs = calls[0]
     assert command[:3] == ["omp", "-p", "--mode=json"]
     assert "--session-dir" in command
-    assert "bench-bench-engine/qwen3.5-4b" in command
+    assert "bench-bench-engine/bench-engine-qwen3.5-4b" in command
     assert kwargs["cwd"] == tmp_path / "workspaces" / "bench-engine-qwen3.5-4b" / "read_value"
     assert kwargs["timeout"] == 30
     assert result["ok"] is True
