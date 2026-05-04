@@ -7,7 +7,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 import httpx
 
@@ -16,6 +16,14 @@ def find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def is_tcp_port_open(host: str, port: int, timeout: float = 0.2) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def tail_text(text: str, lines: int = 80) -> str:
@@ -151,16 +159,41 @@ def start_process(
     )
 
 
-def wait_for_http(url: str, timeout_seconds: int) -> dict[str, object]:
+def wait_for_http(
+    url: str,
+    timeout_seconds: int,
+    *,
+    stop_when: Callable[[], bool] | None = None,
+) -> dict[str, object]:
     started = time.monotonic()
     last_error = ""
     last_response_body = ""
     last_status_code = None
     while time.monotonic() - started < timeout_seconds:
+        if stop_when is not None and stop_when():
+            return {
+                "ok": False,
+                "url": url,
+                "status_code": last_status_code,
+                "elapsed_seconds": time.monotonic() - started,
+                "error": last_error,
+                "response_body": last_response_body,
+                "stopped": True,
+            }
         try:
             response = httpx.get(url, timeout=2)
             last_status_code = response.status_code
             if response.is_success:
+                if stop_when is not None and stop_when():
+                    return {
+                        "ok": False,
+                        "url": url,
+                        "status_code": last_status_code,
+                        "elapsed_seconds": time.monotonic() - started,
+                        "error": last_error,
+                        "response_body": last_response_body,
+                        "stopped": True,
+                    }
                 return {
                     "ok": True,
                     "url": url,
@@ -170,6 +203,16 @@ def wait_for_http(url: str, timeout_seconds: int) -> dict[str, object]:
             last_response_body = response.text[:500]
         except Exception as exc:
             last_error = repr(exc)
+        if stop_when is not None and stop_when():
+            return {
+                "ok": False,
+                "url": url,
+                "status_code": last_status_code,
+                "elapsed_seconds": time.monotonic() - started,
+                "error": last_error,
+                "response_body": last_response_body,
+                "stopped": True,
+            }
         time.sleep(1)
     return {
         "ok": False,
@@ -178,4 +221,5 @@ def wait_for_http(url: str, timeout_seconds: int) -> dict[str, object]:
         "elapsed_seconds": time.monotonic() - started,
         "error": last_error,
         "response_body": last_response_body,
+        "stopped": False,
     }

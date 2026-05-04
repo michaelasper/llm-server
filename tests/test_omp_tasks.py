@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from benchmarks.omp_tasks import create_task_workspace, validate_task
+from benchmarks.omp_tasks import create_task_workspace, prompt_for_task, validate_task
 
 
 def write_minimal_snake(workspace: Path) -> None:
@@ -56,10 +56,70 @@ def test_read_value_fixture_and_validator(tmp_path: Path):
     assert result["ok"] is True
 
 
+def test_read_json_value_fixture_and_validator(tmp_path: Path):
+    workspace = create_task_workspace("read_json_value", tmp_path)
+    assert "target" in (workspace / "config.json").read_text()
+    result = validate_task("read_json_value", workspace, "The nested value is orchid-17.")
+    assert result["ok"] is True
+
+
+def test_grep_multi_symbol_fixture_and_validator(tmp_path: Path):
+    workspace = create_task_workspace("grep_multi_symbol", tmp_path)
+    result = validate_task("grep_multi_symbol", workspace, "src/services/target_service.py")
+    assert result["ok"] is True
+
+
+def test_bash_filter_count_fixture_and_validator(tmp_path: Path):
+    workspace = create_task_workspace("bash_filter_count", tmp_path)
+    result = validate_task("bash_filter_count", workspace, "3")
+    assert result["ok"] is True
+
+
+def test_bash_filter_count_prompt_uses_allowed_shell_counting_command():
+    prompt = prompt_for_task("bash_filter_count")
+
+    assert "python -c" in prompt
+    assert "grep" not in prompt.lower()
+    assert "rg" not in prompt.lower()
+
+
 def test_edit_file_validator_detects_fixed_typo(tmp_path: Path):
     workspace = create_task_workspace("edit_file", tmp_path)
     (workspace / "note.txt").write_text("The benchmark is reliable.\n")
     result = validate_task("edit_file", workspace, "Fixed.")
+    assert result["ok"] is True
+
+
+def test_edit_json_validator_accepts_single_field_update(tmp_path: Path):
+    workspace = create_task_workspace("edit_json", tmp_path)
+    (workspace / "settings.json").write_text('{"mode":"accurate","retry_count":3,"nested":{"enabled":true}}\n')
+    result = validate_task("edit_json", workspace, "Updated retry_count.")
+    assert result["ok"] is True
+
+
+def test_edit_json_validator_rejects_invalid_json(tmp_path: Path):
+    workspace = create_task_workspace("edit_json", tmp_path)
+    (workspace / "settings.json").write_text('{"mode":"accurate","retry_count":3\n')
+    result = validate_task("edit_json", workspace, "Updated retry_count.")
+    assert result["ok"] is False
+    assert "error" in result
+
+
+def test_run_passing_test_validator_requires_tests_remain_unchanged(tmp_path: Path):
+    workspace = create_task_workspace("run_passing_test", tmp_path)
+    result = validate_task("run_passing_test", workspace, "pytest passed")
+    assert result["ok"] is True
+
+    (workspace / "test_calculator.py").write_text("def test_nothing():\n    assert True\n")
+    changed = validate_task("run_passing_test", workspace, "pytest passed")
+    assert changed["ok"] is False
+    assert changed["static_ok"] is False
+
+
+def test_fix_test_minimal_validator_accepts_calculator_fix(tmp_path: Path):
+    workspace = create_task_workspace("fix_test_minimal", tmp_path)
+    (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
+    result = validate_task("fix_test_minimal", workspace, "pytest passed")
     assert result["ok"] is True
 
 

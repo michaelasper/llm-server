@@ -23,6 +23,45 @@ def test_render_markdown_report_contains_core_tables():
     ) in markdown
 
 
+def test_render_markdown_report_contains_profile_rankings_when_scores_exist():
+    markdown = render_markdown_report(
+        {
+            "run_id": "run-1",
+            "profile_scores": [
+                {
+                    "profile": "baseline-hermes",
+                    "engine": "rapid-mlx",
+                    "model": "qwen3.5-4b",
+                    "score": {"total": 0.75, "buckets": {"reliability": 1.0, "tool_behavior": 0.5}},
+                }
+            ],
+            "api_results": [
+                {
+                    "engine": "rapid-mlx",
+                    "model": "qwen3.5-4b",
+                    "profile": "baseline-hermes",
+                    "probe": {"name": "chat", "ok": True},
+                }
+            ],
+            "omp_results": [
+                {
+                    "engine": "rapid-mlx",
+                    "model": "qwen3.5-4b",
+                    "profile": "baseline-hermes",
+                    "task": "read_value",
+                    "ok": True,
+                }
+            ],
+        }
+    )
+
+    assert "## Experiment Profile Rankings" in markdown
+    assert "| Rank | Profile | Engine | Model | Score | Reliability | Tool Behavior | Speed | Resource Behavior |" in markdown
+    assert "| Engine | Model | Profile | Probe | Result | Shape | Status | Tokens | tok/s | TTFT | Error |" in markdown
+    assert "| Engine | Model | Profile | Task | Result | Tools | Tool Count | Validation | Seconds | Snake Result |" in markdown
+    assert "baseline-hermes" in markdown
+
+
 def test_write_summary_creates_json_and_markdown(tmp_path: Path):
     paths = write_summary(tmp_path, {"run_id": "run-1", "api_results": [], "omp_results": []})
 

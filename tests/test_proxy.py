@@ -58,6 +58,56 @@ def test_proxy_handles_invalid_json_and_utf8_without_crashing(monkeypatch, tmp_p
     assert trace["response_text_prefix"] == ""
 
 
+def test_proxy_normalizes_openai_message_content_parts_when_enabled(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    fake_client = _FakeAsyncClient(_FakeResponse([b'{"ok":true}']))
+    app = create_proxy_app(
+        target_base_url="http://upstream.test",
+        trace_path=trace_path,
+        normalize_message_content=True,
+    )
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: fake_client)
+
+    response = TestClient(app).post(
+        "/v1/chat/completions",
+        json={
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Read the file."},
+                        {"type": "text", "text": "Return only the value."},
+                    ],
+                },
+                {"role": "assistant", "content": "ok"},
+                {"role": "assistant", "content": None, "tool_calls": [{"id": "call_1"}]},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    forwarded = json.loads(fake_client.stream_kwargs["content"])
+    assert forwarded["messages"][0]["content"] == "Read the file.\nReturn only the value."
+    assert forwarded["messages"][1]["content"] == "ok"
+    assert forwarded["messages"][2]["content"] == ""
+    assert forwarded["messages"][2]["tool_calls"] == [{"id": "call_1"}]
+    trace = json.loads(trace_path.read_text().splitlines()[0])
+    assert trace["request_json"] == forwarded
+
+
+def test_proxy_leaves_openai_message_content_parts_by_default(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    fake_client = _FakeAsyncClient(_FakeResponse([b'{"ok":true}']))
+    app = create_proxy_app(target_base_url="http://upstream.test", trace_path=trace_path)
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: fake_client)
+    payload = {"messages": [{"role": "user", "content": [{"type": "text", "text": "hello"}]}]}
+
+    response = TestClient(app).post("/v1/chat/completions", json=payload)
+
+    assert response.status_code == 200
+    assert json.loads(fake_client.stream_kwargs["content"]) == payload
+
+
 def test_streaming_proxy_passes_chunks_and_writes_trace(monkeypatch, tmp_path):
     trace_path = tmp_path / "traces" / "proxy.jsonl"
     chunks = [

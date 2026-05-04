@@ -1,0 +1,12 @@
+[
+  [
+    {
+      "role": "system",
+      "content": "You are a local coding assistant. Use tools when they are available and keep answers concise."
+    },
+    {
+      "role": "user",
+      "content": "Reply with ready."
+    }
+  ]
+]

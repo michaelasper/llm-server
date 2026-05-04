@@ -8,16 +8,24 @@ request_defaults:
 models:
   - name: qwen3.5-4b
     mlx_ref: mlx-community/Qwen3.5-4B-MLX-4bit
-    gguf_repo: unsloth/Qwen3.5-4B-GGUF
-    gguf_file: Qwen3.5-4B-Q4_1.gguf
-    gguf_path: models/gguf/unsloth--Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_1.gguf
     context_window: 8192
   - name: qwen3.5-9b
     mlx_ref: mlx-community/Qwen3.5-9B-4bit
-    gguf_repo: unsloth/Qwen3.5-9B-GGUF
-    gguf_file: Qwen3.5-9B-Q4_0.gguf
-    gguf_path: models/gguf/unsloth--Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_0.gguf
     context_window: 8192
+large_models:
+  - name: qwen3.6-27b-ud-q4-k-xl
+    mlx_ref: Brooooooklyn/Qwen3.6-27B-UD-Q4_K_XL-mlx
+    context_window: 32768
+  - name: qwen3.6-35b-a3b-ud-q4-k-xl
+    mlx_ref: Brooooooklyn/Qwen3.6-35B-A3B-UD-Q4_K_XL-mlx
+    context_window: 32768
+  - name: gemma-4-31b-it-q4-k-m
+    mlx_ref: mlx-community/gemma-4-31b-it-4bit
+    context_window: 32768
+experiment_models:
+  - name: qwen3-0.6b
+    hf_ref: Qwen/Qwen3-0.6B
+    context_window: 4096
 engines:
   - name: vllm-mlx
     kind: mlx
@@ -55,13 +63,15 @@ engines:
       - "1"
       - --enable-auto-tool-choice
       - --tool-call-parser
-      - qwen3_xml
+      - hermes
       - --no-thinking
-  - name: llama-cpp
-    kind: gguf
-    port: 8013
-    proxy_port: 8113
-    executable: llama-server
+experiment_engines:
+  - name: swiftlm
+    kind: mlx
+    port: 8014
+    proxy_port: 8114
+    executable: .cache/swiftlm/SwiftLM/.build/release/SwiftLM
+    cwd: .cache/swiftlm/SwiftLM/.build/release
     args:
       - --model
       - "{model_ref}"
@@ -69,14 +79,25 @@ engines:
       - "{host}"
       - --port
       - "{port}"
-      - --alias
-      - "{served_model}"
-      - --ctx-size
+      - --max-tokens
+      - "2048"
+      - --temp
+      - "0"
+      - --top-p
+      - "1"
+  - name: pmetal
+    kind: hf
+    port: 8015
+    proxy_port: 8115
+    executable: .cache/pmetal/bin/pmetal
+    normalize_message_content: true
+    args:
+      - serve
+      - --model
+      - "{model_ref}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --max-seq-len
       - "{context_window}"
-      - --gpu-layers
-      - all
-      - --jinja
-      - --reasoning
-      - "off"
-      - --no-webui
-      - --metrics

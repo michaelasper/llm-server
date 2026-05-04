@@ -63,7 +63,12 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
-def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
+def create_proxy_app(
+    *,
+    target_base_url: str,
+    trace_path: Path,
+    normalize_message_content: bool = False,
+) -> FastAPI:
     app = FastAPI()
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
@@ -71,6 +76,10 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
         started = time.monotonic()
         body = await request.body()
         request_json = _decode_json_body(body)
+        if normalize_message_content:
+            request_json = normalize_openai_message_content(request_json)
+            if request_json is not None:
+                body = json.dumps(request_json).encode("utf-8")
         target_url = _join_target_url(target_base_url, path)
         request_headers = dict(request.headers)
 
@@ -137,6 +146,58 @@ def create_proxy_app(*, target_base_url: str, trace_path: Path) -> FastAPI:
         )
 
     return app
+
+
+def normalize_openai_message_content(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    if payload is None or not isinstance(payload.get("messages"), list):
+        return payload
+
+    normalized = dict(payload)
+    normalized_messages = []
+    changed = False
+    for message in payload["messages"]:
+        if not isinstance(message, dict):
+            normalized_messages.append(message)
+            continue
+        content = message.get("content")
+        normalized_content = _message_content_to_string(content)
+        if normalized_content == content:
+            normalized_messages.append(message)
+            continue
+        updated_message = dict(message)
+        updated_message["content"] = normalized_content
+        normalized_messages.append(updated_message)
+        changed = True
+
+    if not changed:
+        return payload
+    normalized["messages"] = normalized_messages
+    return normalized
+
+
+def _message_content_to_string(content: Any) -> Any:
+    if isinstance(content, str):
+        return content
+    if content is None:
+        return ""
+    if isinstance(content, list):
+        parts = [_content_part_to_text(part) for part in content]
+        return "\n".join(part for part in parts if part)
+    return str(content)
+
+
+def _content_part_to_text(part: Any) -> str:
+    if isinstance(part, str):
+        return part
+    if isinstance(part, dict):
+        text = part.get("text")
+        if isinstance(text, str):
+            return text
+        input_text = part.get("input_text")
+        if isinstance(input_text, str):
+            return input_text
+        return json.dumps(part, sort_keys=True)
+    return str(part)
 
 
 def _join_target_url(target_base_url: str, path: str) -> str:

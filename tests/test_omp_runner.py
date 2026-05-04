@@ -5,19 +5,33 @@ from pathlib import Path
 import yaml
 
 from benchmarks.config import EngineConfig, ModelConfig
-from benchmarks.omp_config import build_provider_config, patch_omp_config
+from benchmarks.omp_config import OmpProviderEntry, build_provider_config, capture_omp_config, patch_omp_config, restore_omp_config
 from benchmarks.omp_runner import parse_omp_json_output, run_omp_task
 
 
 def test_build_provider_config_contains_openai_completion_provider():
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
-    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
     provider = build_provider_config(engine, model, "http://127.0.0.1:8211/v1")
 
     assert provider["baseUrl"] == "http://127.0.0.1:8211/v1"
     assert provider["api"] == "openai-completions"
     assert provider["models"][0]["id"] == "bench-engine-qwen3.5-4b"
+
+
+def test_build_provider_config_accepts_profile_served_model():
+    engine = EngineConfig("rapid-mlx", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
+
+    provider = build_provider_config(
+        engine,
+        model,
+        "http://127.0.0.1:8211/v1",
+        served_model="rapid-mlx-qwen3.5-4b-baseline-hermes",
+    )
+
+    assert provider["models"][0]["id"] == "rapid-mlx-qwen3.5-4b-baseline-hermes"
 
 
 def test_parse_omp_json_output_counts_tool_events():
@@ -117,7 +131,7 @@ def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff
         )
     )
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
-    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
     result = patch_omp_config(
         entries=[(engine, model, "http://127.0.0.1:8211/v1")],
@@ -178,8 +192,8 @@ def test_patch_omp_config_upserts_models_for_existing_bench_provider(tmp_path: P
     backup_root = tmp_path / "backups"
     diff_root = tmp_path / "diffs"
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
-    small = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
-    large = ModelConfig("qwen3.5-9b", "mlx-ref-9b", "gguf/repo", "file-9b.gguf", Path("file-9b.gguf"), 16384)
+    small = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
+    large = ModelConfig("qwen3.5-9b", "mlx-ref-9b", 16384)
 
     patch_omp_config(
         entries=[(engine, small, "http://127.0.0.1:8211/v1")],
@@ -214,7 +228,7 @@ def test_patch_omp_config_uses_unique_backup_and_diff_paths_for_rapid_calls(tmp_
     backup_root = tmp_path / "backups"
     diff_root = tmp_path / "diffs"
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
-    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
     first = patch_omp_config(
         entries=[(engine, model, "http://127.0.0.1:8211/v1")],
@@ -245,6 +259,51 @@ def test_patch_omp_config_uses_unique_backup_and_diff_paths_for_rapid_calls(tmp_
     assert Path(second["models_diff_path"]).exists()
 
 
+def test_restore_omp_config_returns_files_to_snapshot(tmp_path: Path):
+    config_path = tmp_path / "config.yml"
+    models_path = tmp_path / "models.yml"
+    backup_root = tmp_path / "backups"
+    diff_root = tmp_path / "diffs"
+    config_path.write_text("enabledModels:\n- openai/gpt-4.1\n")
+    models_path.write_text("providers:\n  openai:\n    api: openai-chat\n")
+    engine = EngineConfig("rapid-mlx", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
+
+    snapshot = capture_omp_config(config_path=config_path, models_path=models_path)
+    patch_omp_config(
+        entries=[
+            OmpProviderEntry(
+                engine=engine,
+                model=model,
+                base_url="http://127.0.0.1:8211/v1",
+                served_model="rapid-mlx-qwen3.5-4b-baseline-hermes",
+            )
+        ],
+        config_path=config_path,
+        models_path=models_path,
+        backup_root=backup_root,
+        diff_root=diff_root,
+    )
+    restore_omp_config(snapshot)
+
+    assert config_path.read_text() == "enabledModels:\n- openai/gpt-4.1\n"
+    assert models_path.read_text() == "providers:\n  openai:\n    api: openai-chat\n"
+
+
+def test_restore_omp_config_removes_files_that_did_not_exist(tmp_path: Path):
+    config_path = tmp_path / "config.yml"
+    models_path = tmp_path / "models.yml"
+    snapshot = capture_omp_config(config_path=config_path, models_path=models_path)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("enabledModels: []\n")
+    models_path.write_text("providers: {}\n")
+
+    restore_omp_config(snapshot)
+
+    assert not config_path.exists()
+    assert not models_path.exists()
+
+
 def test_parse_omp_json_output_handles_plain_text():
     parsed = parse_omp_json_output("plain answer")
 
@@ -256,7 +315,7 @@ def test_parse_omp_json_output_handles_plain_text():
 
 def test_run_omp_task_uses_isolated_subprocess_arguments(monkeypatch, tmp_path: Path):
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
-    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
     calls = []
 
     class Completed:
@@ -281,15 +340,46 @@ def test_run_omp_task_uses_isolated_subprocess_arguments(monkeypatch, tmp_path: 
     command, kwargs = calls[0]
     assert command[:3] == ["omp", "-p", "--mode=json"]
     assert "--session-dir" in command
+    session_dir = Path(command[command.index("--session-dir") + 1])
+    assert session_dir.is_absolute()
+    assert Path(result["session_dir"]).is_absolute()
     assert "bench-bench-engine/bench-engine-qwen3.5-4b" in command
-    assert kwargs["cwd"] == tmp_path / "workspaces" / "bench-engine-qwen3.5-4b" / "read_value"
+    assert kwargs["cwd"] == (tmp_path / "workspaces" / "bench-engine-qwen3.5-4b" / "read_value").resolve()
     assert kwargs["timeout"] == 30
     assert result["ok"] is True
 
 
+def test_run_omp_task_validates_workspace_fixtures_before_launch(monkeypatch, tmp_path: Path):
+    engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
+
+    def broken_workspace(task_name, root):
+        workspace = root / task_name
+        workspace.mkdir(parents=True)
+        return workspace
+
+    monkeypatch.setattr("benchmarks.omp_runner.create_task_workspace", broken_workspace)
+    monkeypatch.setattr(
+        "benchmarks.omp_runner.subprocess.run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("omp should not launch")),
+    )
+
+    result = run_omp_task(
+        engine=engine,
+        model=model,
+        task_name="read_value",
+        run_root=tmp_path,
+        timeout_seconds=30,
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["type"] == "WorkspaceFixtureError"
+    assert result["validation"]["missing_files"] == ["secret.txt"]
+
+
 def test_run_omp_task_returns_structured_result_on_timeout(monkeypatch, tmp_path: Path):
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
-    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
     def fake_subprocess_run(command, **kwargs):
         raise subprocess.TimeoutExpired(command, kwargs["timeout"], output="partial stdout", stderr="partial stderr")
@@ -315,7 +405,7 @@ def test_run_omp_task_returns_structured_result_on_timeout(monkeypatch, tmp_path
 
 def test_run_omp_task_returns_structured_result_when_omp_missing(monkeypatch, tmp_path: Path):
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
-    model = ModelConfig("qwen3.5-4b", "mlx-ref", "gguf/repo", "file.gguf", Path("file.gguf"), 8192)
+    model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
     def fake_subprocess_run(command, **kwargs):
         raise FileNotFoundError("omp")

@@ -4,20 +4,44 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
 import uvicorn
 
-from benchmarks.config import BenchmarkConfig, EngineModelPair, load_benchmark_config
-from benchmarks.omp_config import patch_omp_config
+from benchmarks.config import BenchmarkConfig, EngineConfig, EngineModelPair, load_benchmark_config
+from benchmarks.omp_config import OmpProviderEntry, capture_omp_config, patch_omp_config, restore_omp_config
 from benchmarks.omp_runner import run_omp_task
 from benchmarks.omp_tasks import TASK_NAMES
-from benchmarks.openai_probe import run_chat_probe, run_tool_shape_probe
-from benchmarks.processes import ManagedProcess, start_process, wait_for_http
+from benchmarks.openai_probe import (
+    run_chat_probe,
+    run_json_object_probe,
+    run_long_context_recall_probe,
+    run_multi_turn_probe,
+    run_tool_shape_probe,
+)
+from benchmarks.processes import ManagedProcess, is_tcp_port_open, start_process, wait_for_http
 from benchmarks.proxy import create_proxy_app
 from benchmarks.report import write_summary
+
+
+DIRECT_API_PROBE_NAMES = ("chat_short", "chat_stream", "throughput_short", "tool_shape")
+
+
+@dataclass(frozen=True)
+class PairRunContext:
+    profile: str | None = None
+    command: list[str] | None = None
+    served_model: str | None = None
+    cache_namespace: str | None = None
+    env_overrides: Mapping[str, str] | None = None
+    task_names: tuple[str, ...] = TASK_NAMES
+    probe_names: tuple[str, ...] = DIRECT_API_PROBE_NAMES
+    trace_name: str | None = None
+    restore_omp_config: bool = False
+    omp_task_timeout_seconds: int = 1800
 
 
 def build_run_id() -> str:
@@ -31,7 +55,7 @@ def filter_pairs(pairs: list[EngineModelPair], model_filter: str | None) -> list
 
 
 def benchmark_environment() -> dict[str, str]:
-    keys = ["PROJECT_ROOT", "HF_HOME", "HF_HUB_CACHE", "LLAMA_CACHE"]
+    keys = ["PROJECT_ROOT", "HF_HOME", "HF_HUB_CACHE"]
     return {key: os.environ.get(key, "") for key in keys}
 
 
@@ -44,7 +68,6 @@ def engine_environment(base_env: Mapping[str, str], cache_namespace: str) -> dic
     env["XDG_CACHE_HOME"] = str(engine_cache_root / "xdg")
     env["HF_HOME"] = str(cache_root / "huggingface")
     env["HF_HUB_CACHE"] = str(cache_root / "huggingface" / "hub")
-    env["LLAMA_CACHE"] = str(engine_cache_root / "llama.cpp")
     return env
 
 
@@ -53,39 +76,71 @@ def _safe_cache_namespace(value: str) -> str:
     return safe.strip("._-") or "engine"
 
 
-def run_direct_api_probes(config: BenchmarkConfig, pair: EngineModelPair, base_url: str) -> list[dict[str, Any]]:
+def run_direct_api_probes(
+    config: BenchmarkConfig,
+    pair: EngineModelPair,
+    base_url: str,
+    *,
+    served_model: str | None = None,
+    probe_names: tuple[str, ...] = DIRECT_API_PROBE_NAMES,
+) -> list[dict[str, Any]]:
     defaults = config.request_defaults
-    return [
-        run_chat_probe(
+    model_name = served_model or pair.served_model
+    probes = {
+        "chat_short": lambda: run_chat_probe(
             base_url=base_url,
-            model=pair.served_model,
+            model=model_name,
             defaults=defaults,
             name="chat_short",
             prompt="Answer with exactly: local benchmark ready",
         ).to_dict(),
-        run_chat_probe(
+        "chat_stream": lambda: run_chat_probe(
             base_url=base_url,
-            model=pair.served_model,
+            model=model_name,
             defaults=defaults,
             name="chat_stream",
             prompt="Count from one to ten.",
             stream=True,
         ).to_dict(),
-        run_chat_probe(
+        "throughput_short": lambda: run_chat_probe(
             base_url=base_url,
-            model=pair.served_model,
+            model=model_name,
             defaults=defaults,
             name="throughput_short",
             prompt="Write a concise paragraph about local inference benchmarking.",
         ).to_dict(),
-        run_tool_shape_probe(base_url=base_url, model=pair.served_model, defaults=defaults).to_dict(),
-    ]
+        "tool_shape": lambda: run_tool_shape_probe(base_url=base_url, model=model_name, defaults=defaults).to_dict(),
+        "tool_required": lambda: run_tool_shape_probe(
+            base_url=base_url,
+            model=model_name,
+            defaults=defaults,
+            name="tool_required",
+            required=True,
+        ).to_dict(),
+        "multi_turn": lambda: run_multi_turn_probe(base_url=base_url, model=model_name, defaults=defaults).to_dict(),
+        "json_object": lambda: run_json_object_probe(base_url=base_url, model=model_name, defaults=defaults).to_dict(),
+        "long_context_recall": lambda: run_long_context_recall_probe(
+            base_url=base_url,
+            model=model_name,
+            defaults=defaults,
+        ).to_dict(),
+    }
+    return [probes[name]() for name in probe_names]
 
 
-def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> dict[str, Any]:
+def run_pair(
+    config: BenchmarkConfig,
+    pair: EngineModelPair,
+    run_root: Path,
+    *,
+    context: PairRunContext | None = None,
+) -> dict[str, Any]:
+    context = context or PairRunContext()
     engine = pair.engine
     model = pair.model
-    pair_name = f"{engine.name}-{model.name}"
+    served_model = context.served_model or pair.served_model
+    pair_name = context.trace_name or _pair_run_name(pair, context.profile)
+    cache_namespace = context.cache_namespace or pair_name
     engine_base_url = f"http://{config.host}:{engine.port}/v1"
     proxy_base_url = f"http://{config.host}:{engine.proxy_port}/v1"
     processes: list[ManagedProcess] = []
@@ -96,21 +151,54 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
     health: dict[str, Any] = {}
     proxy_health: dict[str, Any] = {}
     omp_config: dict[str, str] | None = None
-    command = engine.command(host=config.host, model=model)
+    omp_restore: dict[str, Any] | None = None
+    omp_snapshot: Any = None
+    command = context.command or engine.command(host=config.host, model=model, served_model=served_model)
+    process_cwd = _engine_cwd(engine)
+    process_command = _command_for_cwd(command, cwd=process_cwd)
+    process_env = engine_environment(os.environ, cache_namespace)
+    process_env.update(context.env_overrides or {})
 
     try:
+        if is_tcp_port_open(config.host, engine.port):
+            failures.append(
+                {
+                    "phase": "startup",
+                    "detail": {
+                        "error": "port_in_use",
+                        "host": config.host,
+                        "port": engine.port,
+                    },
+                }
+            )
+            return _pair_result(
+                pair=pair,
+                profile=context.profile,
+                served_model=served_model,
+                cache_namespace=cache_namespace,
+                command=command,
+                health=health,
+                proxy_health=proxy_health,
+                api_results=api_results,
+                omp_results=omp_results,
+                failures=failures,
+                cleanup=cleanup,
+                omp_config=omp_config,
+                omp_config_restore=omp_restore,
+            )
         processes.append(
             start_process(
                 name=pair_name,
-                command=command,
+                command=process_command,
                 log_path=run_root / "logs" / f"{pair_name}.log",
-                cwd=Path.cwd(),
-                env=engine_environment(os.environ, pair_name),
+                cwd=process_cwd,
+                env=process_env,
             )
         )
         health = wait_for_http(
             f"http://{config.host}:{engine.port}/v1/models",
             config.request_defaults.timeout_seconds,
+            stop_when=lambda: processes[0].process.poll() is not None,
         )
         engine_exit_failure = _exited_process_failure("startup", processes[0])
         if engine_exit_failure is not None:
@@ -120,8 +208,20 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
         else:
             try:
                 api_results = [
-                    {"engine": engine.name, "model": model.name, "probe": probe}
-                    for probe in run_direct_api_probes(config, pair, engine_base_url)
+                    {
+                        "engine": engine.name,
+                        "model": model.name,
+                        **({"profile": context.profile} if context.profile else {}),
+                        "served_model": served_model,
+                        "probe": probe,
+                    }
+                    for probe in run_direct_api_probes(
+                        config,
+                        pair,
+                        engine_base_url,
+                        served_model=served_model,
+                        probe_names=context.probe_names,
+                    )
                 ]
             except Exception as exc:
                 failures.append(_exception_failure("api_probes", exc))
@@ -135,11 +235,13 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
                     trace_path=trace_path,
                     run_root=run_root,
                     pair_name=pair_name,
+                    normalize_message_content=engine.normalize_message_content,
                 )
                 processes.append(proxy)
                 proxy_health = wait_for_http(
                     f"http://{config.host}:{engine.proxy_port}/v1/models",
                     config.request_defaults.timeout_seconds,
+                    stop_when=lambda: proxy.process.poll() is not None,
                 )
                 proxy_exit_failure = _exited_process_failure("proxy_startup", proxy)
                 if proxy_exit_failure is not None:
@@ -147,8 +249,19 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
                 elif not proxy_health.get("ok"):
                     failures.append({"phase": "proxy_startup", "detail": proxy_health})
                 else:
-                    omp_config = patch_omp_config(entries=[(engine, model, proxy_base_url)])
-                    for task_name in TASK_NAMES:
+                    if context.restore_omp_config:
+                        omp_snapshot = capture_omp_config()
+                    omp_config = patch_omp_config(
+                        entries=[
+                            OmpProviderEntry(
+                                engine=engine,
+                                model=model,
+                                base_url=proxy_base_url,
+                                served_model=served_model,
+                            )
+                        ]
+                    )
+                    for task_name in context.task_names:
                         try:
                             omp_results.append(
                                 run_omp_task(
@@ -156,7 +269,9 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
                                     model=model,
                                     task_name=task_name,
                                     run_root=run_root,
-                                    timeout_seconds=1800,
+                                    timeout_seconds=context.omp_task_timeout_seconds,
+                                    served_model=served_model,
+                                    profile=context.profile,
                                 )
                             )
                         except Exception as exc:
@@ -168,6 +283,8 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
                                     pair=pair,
                                     task_name=task_name,
                                     error=exc,
+                                    profile=context.profile,
+                                    served_model=served_model,
                                 )
                             )
             except Exception as exc:
@@ -176,10 +293,20 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
         failures.append(_exception_failure("startup", exc))
     finally:
         cleanup.extend(_stop_processes(processes))
+        if omp_snapshot is not None:
+            try:
+                restore_omp_config(omp_snapshot)
+                omp_restore = {"ok": True}
+            except Exception as exc:
+                omp_restore = {"ok": False, "error": {"type": type(exc).__name__, "message": str(exc)}}
+                failures.append({"phase": "omp_restore", **omp_restore})
         failures.extend(_cleanup_failures(cleanup))
 
     return _pair_result(
         pair=pair,
+        profile=context.profile,
+        served_model=served_model,
+        cache_namespace=cache_namespace,
         command=command,
         health=health,
         proxy_health=proxy_health,
@@ -188,6 +315,7 @@ def run_pair(config: BenchmarkConfig, pair: EngineModelPair, run_root: Path) -> 
         failures=failures,
         cleanup=cleanup,
         omp_config=omp_config,
+        omp_config_restore=omp_restore,
     )
 
 
@@ -199,6 +327,7 @@ def start_proxy_process(
     trace_path: Path,
     run_root: Path,
     pair_name: str,
+    normalize_message_content: bool = False,
 ) -> ManagedProcess:
     command = [
         sys.executable,
@@ -214,6 +343,8 @@ def start_proxy_process(
         "--trace-path",
         str(trace_path),
     ]
+    if normalize_message_content:
+        command.append("--normalize-message-content")
     return start_process(
         name=f"proxy-{pair_name}",
         command=command,
@@ -229,8 +360,13 @@ def serve_proxy(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--target-base-url", required=True)
     parser.add_argument("--trace-path", type=Path, required=True)
+    parser.add_argument("--normalize-message-content", action="store_true")
     args = parser.parse_args(argv)
-    app = create_proxy_app(target_base_url=args.target_base_url, trace_path=args.trace_path)
+    app = create_proxy_app(
+        target_base_url=args.target_base_url,
+        trace_path=args.trace_path,
+        normalize_message_content=args.normalize_message_content,
+    )
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
@@ -274,6 +410,9 @@ def main(argv: list[str] | None = None) -> int:
 def _pair_result(
     *,
     pair: EngineModelPair,
+    profile: str | None,
+    served_model: str,
+    cache_namespace: str,
     command: list[str],
     health: dict[str, Any],
     proxy_health: dict[str, Any],
@@ -282,10 +421,14 @@ def _pair_result(
     failures: list[dict[str, Any]],
     cleanup: list[dict[str, object]],
     omp_config: dict[str, str] | None,
+    omp_config_restore: dict[str, Any] | None,
 ) -> dict[str, Any]:
     return {
         "engine": pair.engine.name,
         "model": pair.model.name,
+        **({"profile": profile} if profile else {}),
+        "served_model": served_model,
+        "cache_namespace": cache_namespace,
         "command": command,
         "health": health,
         "proxy_health": proxy_health,
@@ -294,6 +437,7 @@ def _pair_result(
         "failures": failures,
         "cleanup": cleanup,
         "omp_config": omp_config,
+        "omp_config_restore": omp_config_restore,
         "ok": not failures and _results_ok(api_results, omp_results),
     }
 
@@ -347,14 +491,43 @@ def _cleanup_failures(cleanup: list[dict[str, object]]) -> list[dict[str, Any]]:
     return failures
 
 
+def _engine_cwd(engine: EngineConfig) -> Path:
+    return engine.cwd or Path.cwd()
+
+
+def _command_for_cwd(command: list[str], *, cwd: Path) -> list[str]:
+    if not command or cwd == Path.cwd():
+        return command
+    executable = Path(command[0])
+    if executable.is_absolute() or executable.parent == Path("."):
+        return command
+    return [str((Path.cwd() / executable).absolute()), *command[1:]]
+
+
 def _exception_failure(phase: str, exc: Exception) -> dict[str, Any]:
     return {"phase": phase, "error": {"type": type(exc).__name__, "message": str(exc)}}
 
 
-def _failed_omp_result(*, pair: EngineModelPair, task_name: str, error: Exception) -> dict[str, Any]:
+def _pair_run_name(pair: EngineModelPair, profile: str | None) -> str:
+    name = f"{pair.engine.name}-{pair.model.name}"
+    if profile:
+        return f"{name}-{profile}"
+    return name
+
+
+def _failed_omp_result(
+    *,
+    pair: EngineModelPair,
+    task_name: str,
+    error: Exception,
+    profile: str | None = None,
+    served_model: str | None = None,
+) -> dict[str, Any]:
     return {
         "engine": pair.engine.name,
         "model": pair.model.name,
+        **({"profile": profile} if profile else {}),
+        "served_model": served_model or pair.served_model,
         "task": task_name,
         "ok": False,
         "parsed": {"json_ok": False, "tool_execution_count": 0, "tool_names": [], "final_text": ""},

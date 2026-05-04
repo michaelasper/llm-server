@@ -15,6 +15,7 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
 
     api_results = _list(summary.get("api_results"))
     omp_results = _list(summary.get("omp_results"))
+    profile_scores = _list(summary.get("profile_scores"))
     lines += [
         "## Overview",
         "",
@@ -24,52 +25,79 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         "",
     ]
 
+    if profile_scores:
+        lines += [
+            "## Experiment Profile Rankings",
+            "",
+            "| Rank | Profile | Engine | Model | Score | Reliability | Tool Behavior | Speed | Resource Behavior |",
+            "|---:|---|---|---|---:|---:|---:|---:|---:|",
+        ]
+        for rank, item in enumerate(_ranked_profile_scores(profile_scores), start=1):
+            score = _dict(item.get("score"))
+            buckets = _dict(score.get("buckets"))
+            lines.append(
+                "| {rank} | {profile} | {engine} | {model} | {total} | {reliability} | {tools} | {speed} | {resource} |".format(
+                    rank=rank,
+                    profile=_cell(item.get("profile")),
+                    engine=_cell(item.get("engine")),
+                    model=_cell(item.get("model")),
+                    total=_format_number(score.get("total")),
+                    reliability=_format_number(buckets.get("reliability")),
+                    tools=_format_number(buckets.get("tool_behavior")),
+                    speed=_format_number(buckets.get("speed")),
+                    resource=_format_number(buckets.get("resource_behavior")),
+                )
+            )
+        lines.append("")
+
+    api_has_profiles = any(item.get("profile") for item in api_results)
+    omp_has_profiles = any(item.get("profile") for item in omp_results)
     lines += [
         "## Direct API Results",
         "",
-        "| Engine | Model | Probe | Result | Shape | Status | Tokens | tok/s | TTFT | Error |",
-        "|---|---|---|---|---|---:|---:|---:|---:|---|",
+        _api_header(api_has_profiles),
+        _api_separator(api_has_profiles),
     ]
     for item in api_results:
         probe = _dict(item.get("probe"))
-        lines.append(
-            "| {engine} | {model} | {name} | {ok} | {shape} | {status} | {tokens} | {tps} | {ttft} | {error} |".format(
-                engine=_cell(item.get("engine")),
-                model=_cell(item.get("model")),
-                name=_cell(probe.get("name")),
-                ok=_ok(bool(probe.get("ok"))),
-                shape=_cell(probe.get("response_shape")),
-                status=_cell(probe.get("status_code")),
-                tokens=_cell(probe.get("output_tokens")),
-                tps=_format_number(probe.get("tokens_per_second")),
-                ttft=_format_number(probe.get("ttft_seconds")),
-                error=_cell(probe.get("error")),
-            )
-        )
+        cells = [
+            _cell(item.get("engine")),
+            _cell(item.get("model")),
+            *([_cell(item.get("profile"))] if api_has_profiles else []),
+            _cell(probe.get("name")),
+            _ok(bool(probe.get("ok"))),
+            _cell(probe.get("response_shape")),
+            _cell(probe.get("status_code")),
+            _cell(probe.get("output_tokens")),
+            _format_number(probe.get("tokens_per_second")),
+            _format_number(probe.get("ttft_seconds")),
+            _cell(probe.get("error")),
+        ]
+        lines.append(_row(cells))
 
     lines += [
         "",
         "## OMP Harness Results",
         "",
-        "| Engine | Model | Task | Result | Tools | Tool Count | Validation | Seconds | Snake Result |",
-        "|---|---|---|---|---|---:|---|---:|---|",
+        _omp_header(omp_has_profiles),
+        _omp_separator(omp_has_profiles),
     ]
     for item in omp_results:
         parsed = _dict(item.get("parsed"))
         validation = _dict(item.get("validation"))
-        lines.append(
-            "| {engine} | {model} | {task} | {ok} | {tools} | {tool_count} | {validation} | {seconds} | {snake} |".format(
-                engine=_cell(item.get("engine")),
-                model=_cell(item.get("model")),
-                task=_cell(item.get("task")),
-                ok=_ok(bool(item.get("ok"))),
-                tools=_cell(", ".join(_string_list(parsed.get("tool_names")))),
-                tool_count=_cell(parsed.get("tool_execution_count")),
-                validation=_ok(bool(validation.get("ok"))) if validation else "",
-                seconds=_format_number(item.get("elapsed_seconds")),
-                snake=_snake_result(item),
-            )
-        )
+        cells = [
+            _cell(item.get("engine")),
+            _cell(item.get("model")),
+            *([_cell(item.get("profile"))] if omp_has_profiles else []),
+            _cell(item.get("task")),
+            _ok(bool(item.get("ok"))),
+            _cell(", ".join(_string_list(parsed.get("tool_names")))),
+            _cell(parsed.get("tool_execution_count")),
+            _ok(bool(validation.get("ok"))) if validation else "",
+            _format_number(item.get("elapsed_seconds")),
+            _snake_result(item),
+        ]
+        lines.append(_row(cells))
 
     lines += [
         "",
@@ -111,6 +139,38 @@ def _cell(value: Any) -> str:
     if value is None:
         return ""
     return " ".join(str(value).splitlines()).replace("|", "\\|")
+
+
+def _row(cells: list[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _api_header(has_profiles: bool) -> str:
+    if has_profiles:
+        return "| Engine | Model | Profile | Probe | Result | Shape | Status | Tokens | tok/s | TTFT | Error |"
+    return "| Engine | Model | Probe | Result | Shape | Status | Tokens | tok/s | TTFT | Error |"
+
+
+def _api_separator(has_profiles: bool) -> str:
+    if has_profiles:
+        return "|---|---|---|---|---|---|---:|---:|---:|---:|---|"
+    return "|---|---|---|---|---|---:|---:|---:|---:|---|"
+
+
+def _omp_header(has_profiles: bool) -> str:
+    if has_profiles:
+        return "| Engine | Model | Profile | Task | Result | Tools | Tool Count | Validation | Seconds | Snake Result |"
+    return "| Engine | Model | Task | Result | Tools | Tool Count | Validation | Seconds | Snake Result |"
+
+
+def _omp_separator(has_profiles: bool) -> str:
+    if has_profiles:
+        return "|---|---|---|---|---|---|---:|---|---:|---|"
+    return "|---|---|---|---|---|---:|---|---:|---|"
+
+
+def _ranked_profile_scores(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(items, key=lambda item: _dict(item.get("score")).get("total", 0), reverse=True)
 
 
 def _snake_result(item: dict[str, Any]) -> str:

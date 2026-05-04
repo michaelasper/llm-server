@@ -1,10 +1,52 @@
-.cache/
+# Local Python environments and package artefacts
+.venv/
 .venvs/
-backups/
-models/
-reports/
-__pycache__/
-*.pyc
 *.egg-info/
+build/
+dist/
+
+# Python/test caches
+__pycache__/
+*.py[cod]
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local benchmark state
+.cache/
+backups/
+reports/
+*.log
+*.pid
+*.sock
+
+# Downloaded model weights and runtime artefacts
+models/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+*.mlx
+*.metallib
+
+# Local secrets and machine-specific overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.p8
+
+# Agent-local planning notes
+docs/superpowers/
+
+# OS/editor noise
 .DS_Store
+.idea/
+.vscode/
+*.swp

@@ -7,9 +7,11 @@ PROJECT_ROOT = "{{config_root}}"
 BENCH_VENV = "{{config_root}}/.venvs/bench"
 VLLM_MLX_VENV = "{{config_root}}/.venvs/vllm-mlx"
 RAPID_MLX_VENV = "{{config_root}}/.venvs/rapid-mlx"
+SWIFTLM_DIR = "{{config_root}}/.cache/swiftlm/SwiftLM"
+PMETAL_DIR = "{{config_root}}/.cache/pmetal"
+PMETAL_COMMIT = "f630f4dd1e6b0ed3cb279ea4c048888e7b4f86c0"
 HF_HOME = "{{config_root}}/.cache/huggingface"
 HF_HUB_CACHE = "{{config_root}}/.cache/huggingface/hub"
-LLAMA_CACHE = "{{config_root}}/.cache/llama.cpp"
 PYTHONPATH = "{{config_root}}"
 
 [tasks.sync]
@@ -35,12 +37,87 @@ run = [
 description = "Install rapid-mlx into its isolated venv"
 run = [
   "uv venv ${RAPID_MLX_VENV} --python 3.12.6 --allow-existing",
-  "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx",
+  "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx==0.6.8",
+]
+
+[tasks.install-swiftlm]
+description = "Clone and build SwiftLM into the repo-local cache"
+run = [
+  "test -d ${SWIFTLM_DIR}/.git || git clone --recursive https://github.com/SharpAI/SwiftLM ${SWIFTLM_DIR}",
+  "cd ${SWIFTLM_DIR} && git submodule update --init --recursive",
+  "cd ${SWIFTLM_DIR} && ./build.sh",
+]
+
+[tasks.install-pmetal]
+description = "Install PMetal with OpenAI-compatible serve support"
+run = [
+  "mkdir -p ${PMETAL_DIR}/target",
+  "CARGO_TARGET_DIR=${PMETAL_DIR}/target cargo install --git https://github.com/Epistates/pmetal.git --rev ${PMETAL_COMMIT} --no-default-features --features serve --root ${PMETAL_DIR} --force pmetal",
+  "${PMETAL_DIR}/bin/pmetal --version",
 ]
 
 [tasks.install-engines]
-description = "Install all Python engine venvs"
-depends = ["install-vllm-mlx", "install-rapid-mlx"]
+description = "Install all local inference server engines"
+depends = ["install-vllm-mlx", "install-rapid-mlx", "install-swiftlm", "install-pmetal"]
+
+[tasks.upgrade-rapid-mlx]
+description = "Upgrade Rapid-MLX in its isolated venv"
+run = [
+  "uv venv ${RAPID_MLX_VENV} --python 3.12.6 --allow-existing",
+  "uv pip install --python ${RAPID_MLX_VENV}/bin/python --upgrade rapid-mlx==0.6.8",
+  "${RAPID_MLX_VENV}/bin/rapid-mlx --version",
+]
+
+[tasks.upgrade-vllm-mlx]
+description = "Upgrade vllm-mlx in its isolated venv"
+run = [
+  "uv venv ${VLLM_MLX_VENV} --python 3.12.6 --allow-existing",
+  "uv pip install --python ${VLLM_MLX_VENV}/bin/python --upgrade --force-reinstall git+https://github.com/waybarrios/vllm-mlx.git",
+  "${VLLM_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('vllm-mlx ' + version('vllm-mlx'))\"",
+]
+
+[tasks.upgrade-swiftlm]
+description = "Update and rebuild SwiftLM"
+run = [
+  "test -d ${SWIFTLM_DIR}/.git || git clone --recursive https://github.com/SharpAI/SwiftLM ${SWIFTLM_DIR}",
+  "cd ${SWIFTLM_DIR} && git pull --ff-only",
+  "cd ${SWIFTLM_DIR} && git submodule update --init --recursive",
+  "cd ${SWIFTLM_DIR} && ./build.sh",
+]
+
+[tasks.upgrade-pmetal]
+description = "Reinstall PMetal from the pinned upstream commit"
+run = [
+  "mkdir -p ${PMETAL_DIR}/target",
+  "CARGO_TARGET_DIR=${PMETAL_DIR}/target cargo install --git https://github.com/Epistates/pmetal.git --rev ${PMETAL_COMMIT} --no-default-features --features serve --root ${PMETAL_DIR} --force pmetal",
+  "${PMETAL_DIR}/bin/pmetal --version",
+]
+
+[tasks.upgrade-engines]
+description = "Upgrade all local inference server engines"
+depends = ["upgrade-rapid-mlx", "upgrade-vllm-mlx", "upgrade-swiftlm", "upgrade-pmetal"]
+
+[tasks.server-versions]
+description = "Print local inference server versions"
+run = [
+  "test ! -x ${RAPID_MLX_VENV}/bin/rapid-mlx || ${RAPID_MLX_VENV}/bin/rapid-mlx --version",
+  "test ! -x ${VLLM_MLX_VENV}/bin/python || ${VLLM_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('vllm-mlx ' + version('vllm-mlx'))\"",
+  "test ! -d ${SWIFTLM_DIR}/.git || git -C ${SWIFTLM_DIR} rev-parse --short HEAD",
+  "test ! -x ${PMETAL_DIR}/bin/pmetal || ${PMETAL_DIR}/bin/pmetal --version",
+]
+
+[tasks.models-large-mlx]
+description = "Preload requested large MLX artifacts into the Hugging Face cache"
+depends = ["sync"]
+run = [
+  "${BENCH_VENV}/bin/hf download Brooooooklyn/Qwen3.6-27B-UD-Q4_K_XL-mlx",
+  "${BENCH_VENV}/bin/hf download Brooooooklyn/Qwen3.6-35B-A3B-UD-Q4_K_XL-mlx",
+  "${BENCH_VENV}/bin/hf download mlx-community/gemma-4-31b-it-4bit",
+]
+
+[tasks.models-large]
+description = "Preload requested large MLX artifacts"
+depends = ["models-large-mlx"]
 
 [tasks.bench]
 description = "Run the full benchmark matrix"
@@ -51,3 +128,99 @@ run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines
 description = "Run the 4B-only benchmark matrix"
 depends = ["sync"]
 run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines.yml --model-filter qwen3.5-4b"
+
+[tasks.bench-4b]
+description = "Run the 4B-only benchmark matrix"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines.yml --model-filter qwen3.5-4b"
+
+[tasks.bench-rapid-smoke]
+description = "Run Rapid-MLX experiment smoke profiles on the 4B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-smoke"
+
+[tasks.bench-rapid-risk]
+description = "Run Rapid-MLX separated risk profiles on the 4B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-risk"
+
+[tasks.bench-rapid-overnight]
+description = "Run Rapid-MLX experiment profiles on the 4B and 9B models"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-overnight"
+
+[tasks.bench-vllm-mlx-smoke]
+description = "Run vllm-mlx experiment smoke profiles on the 4B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-smoke"
+
+[tasks.bench-vllm-mlx-risk]
+description = "Run vllm-mlx separated risk profiles on the 4B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-risk"
+
+[tasks.bench-vllm-mlx-combo-smoke]
+description = "Run vllm-mlx combination smoke profiles on the 4B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-combo-smoke"
+
+[tasks.bench-vllm-mlx-overnight]
+description = "Run vllm-mlx experiment profiles on the 4B and 9B models"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-overnight"
+
+[tasks.bench-swiftlm-smoke]
+description = "Run SwiftLM experiment smoke profiles on the 4B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-smoke"
+
+[tasks.bench-swiftlm-risk]
+description = "Run SwiftLM separated risk profiles on the 4B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-risk"
+
+[tasks.bench-swiftlm-longctx]
+description = "Run SwiftLM long-context profiles on the large dense Qwen model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-longctx"
+
+[tasks.bench-swiftlm-moe]
+description = "Run SwiftLM MoE profiles on the large Qwen A3B model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-moe"
+
+[tasks.bench-swiftlm-overnight]
+description = "Run SwiftLM experiment profiles on the large MLX models"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-overnight"
+
+[tasks.bench-pmetal-smoke]
+description = "Run PMetal experiment smoke profiles on the small HF model"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode pmetal-smoke"
+
+[tasks.bench-large-smoke]
+description = "Run baseline sanity checks across requested large models and MLX engines"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode large-smoke"
+
+[tasks.bench-large-full]
+description = "Run baseline full task checks across requested large models and MLX engines"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode large-full"
+
+[tasks.analyze-latest]
+description = "Build an LLM-ready analysis bundle for the newest experiment run"
+run = "${BENCH_VENV}/bin/python -m benchmarks.analysis --report-root reports/benchmarks --latest"
+
+[tasks.bench-status]
+description = "Show compact status for the newest experiment run"
+run = "${BENCH_VENV}/bin/python -m benchmarks.status --report-root reports/benchmarks --latest"
+
+[tasks.bench-kill]
+description = "Stop lingering benchmark engine and proxy processes on configured ports"
+run = "${BENCH_VENV}/bin/python -m benchmarks.kill_servers --config configs/engines.yml"
+
+[tasks.bench-kill-dry-run]
+description = "List lingering benchmark engine and proxy processes without killing them"
+run = "${BENCH_VENV}/bin/python -m benchmarks.kill_servers --config configs/engines.yml --dry-run"

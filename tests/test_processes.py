@@ -193,6 +193,53 @@ def test_wait_for_http_returns_ready_for_200(monkeypatch: pytest.MonkeyPatch):
     assert result["status_code"] == 200
 
 
+def test_wait_for_http_stops_when_callback_requests(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    calls = []
+
+    def get(url: str, timeout: int) -> httpx.Response:
+        calls.append((url, timeout))
+        raise httpx.ConnectError("not ready")
+
+    monkeypatch.setattr("benchmarks.processes.httpx.get", get)
+    monkeypatch.setattr(
+        "benchmarks.processes.time.sleep",
+        lambda seconds: (_ for _ in ()).throw(AssertionError("sleep should not run after stop")),
+    )
+
+    result = wait_for_http(
+        "http://example.test/health",
+        timeout_seconds=300,
+        stop_when=lambda: bool(calls),
+    )
+
+    assert result["ok"] is False
+    assert result["stopped"] is True
+    assert calls == [("http://example.test/health", 2)]
+
+
+def test_wait_for_http_checks_stop_callback_before_accepting_success(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    stop_values = iter([False, True])
+
+    def get(url: str, timeout: int) -> httpx.Response:
+        return httpx.Response(200, text="ready")
+
+    monkeypatch.setattr("benchmarks.processes.httpx.get", get)
+
+    result = wait_for_http(
+        "http://example.test/health",
+        timeout_seconds=300,
+        stop_when=lambda: next(stop_values),
+    )
+
+    assert result["ok"] is False
+    assert result["stopped"] is True
+    assert result["status_code"] == 200
+
+
 @pytest.mark.parametrize("status_code", [401, 404])
 def test_wait_for_http_treats_non_2xx_as_not_ready(
     monkeypatch: pytest.MonkeyPatch,

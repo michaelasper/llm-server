@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import shutil
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,34 @@ OMP_CONFIG_PATH = Path.home() / ".omp" / "agent" / "config.yml"
 OMP_MODELS_PATH = Path.home() / ".omp" / "agent" / "models.yml"
 
 
-def build_provider_config(engine: EngineConfig, model: ModelConfig, base_url: str) -> dict[str, Any]:
-    served_model = engine.served_model_name(model)
+@dataclass(frozen=True)
+class OmpProviderEntry:
+    engine: EngineConfig
+    model: ModelConfig
+    base_url: str
+    served_model: str | None = None
+    provider_name: str | None = None
+
+    def __getitem__(self, index: int) -> object:
+        return (self.engine, self.model, self.base_url)[index]
+
+
+@dataclass(frozen=True)
+class OmpConfigSnapshot:
+    config_path: Path
+    models_path: Path
+    config_text: str | None
+    models_text: str | None
+
+
+def build_provider_config(
+    engine: EngineConfig,
+    model: ModelConfig,
+    base_url: str,
+    *,
+    served_model: str | None = None,
+) -> dict[str, Any]:
+    served_model_name = served_model or engine.served_model_name(model)
     return {
         "baseUrl": base_url,
         "api": "openai-completions",
@@ -28,7 +55,7 @@ def build_provider_config(engine: EngineConfig, model: ModelConfig, base_url: st
         },
         "models": [
             {
-                "id": served_model,
+                "id": served_model_name,
                 "name": f"{engine.name} {model.name}",
                 "input": ["text"],
                 "contextWindow": model.context_window,
@@ -38,9 +65,27 @@ def build_provider_config(engine: EngineConfig, model: ModelConfig, base_url: st
     }
 
 
+def capture_omp_config(
+    *,
+    config_path: Path = OMP_CONFIG_PATH,
+    models_path: Path = OMP_MODELS_PATH,
+) -> OmpConfigSnapshot:
+    return OmpConfigSnapshot(
+        config_path=config_path,
+        models_path=models_path,
+        config_text=config_path.read_text() if config_path.exists() else None,
+        models_text=models_path.read_text() if models_path.exists() else None,
+    )
+
+
+def restore_omp_config(snapshot: OmpConfigSnapshot) -> None:
+    _restore_snapshot_file(snapshot.config_path, snapshot.config_text)
+    _restore_snapshot_file(snapshot.models_path, snapshot.models_text)
+
+
 def patch_omp_config(
     *,
-    entries: list[tuple[EngineConfig, ModelConfig, str]],
+    entries: list[tuple[EngineConfig, ModelConfig, str] | OmpProviderEntry],
     config_path: Path = OMP_CONFIG_PATH,
     models_path: Path = OMP_MODELS_PATH,
     backup_root: Path = Path("backups/omp"),
@@ -56,14 +101,17 @@ def patch_omp_config(
     enabled = _list_setting(config_data, "enabledModels")
     order = _list_setting(config_data, "modelProviderOrder")
 
-    for engine, model, base_url in entries:
-        provider_name = f"bench-{engine.name}"
-        served_model = engine.served_model_name(model)
+    for raw_entry in entries:
+        entry = _normalize_entry(raw_entry)
+        engine = entry.engine
+        model = entry.model
+        provider_name = entry.provider_name or f"bench-{engine.name}"
+        served_model = entry.served_model or engine.served_model_name(model)
         _remove_stale_settings_provider(config_data, provider_name)
         _remove_legacy_short_model(providers.get(provider_name), model.name)
         providers[provider_name] = _merge_provider_model(
             existing=providers.get(provider_name),
-            provider=build_provider_config(engine, model, base_url),
+            provider=build_provider_config(engine, model, entry.base_url, served_model=served_model),
         )
 
         enabled_model = f"{provider_name}/{served_model}"
@@ -97,6 +145,22 @@ def patch_omp_config(
         "config_diff_path": str(config_diff_path),
         "models_diff_path": str(models_diff_path),
     }
+
+
+def _normalize_entry(entry: tuple[EngineConfig, ModelConfig, str] | OmpProviderEntry) -> OmpProviderEntry:
+    if isinstance(entry, OmpProviderEntry):
+        return entry
+    engine, model, base_url = entry
+    return OmpProviderEntry(engine=engine, model=model, base_url=base_url)
+
+
+def _restore_snapshot_file(path: Path, text: str | None) -> None:
+    if text is None:
+        if path.exists():
+            path.unlink()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
 
 
 def _load_yaml_mapping(text: str) -> dict[str, Any]:

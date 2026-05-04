@@ -1,0 +1,996 @@
+metric_weights:
+  reliability: 0.25
+  tool_behavior: 0.25
+  speed: 0.25
+  resource_behavior: 0.25
+
+run_modes:
+  rapid-smoke:
+    description: Focused Rapid-MLX confirmation profiles on the 4B smoke model.
+    task_timeout_seconds: 240
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.5-4b
+    profiles:
+      - baseline-hermes
+      - chunked-prefill-2048
+      - turboquant
+      - paged-cache
+      - high-gpu-95pct
+      - chunked-prefill-1024
+      - chunked-prefill-4096
+      - chunked-prefill-2048-turboquant
+      - chunked-prefill-2048-paged-cache
+      - chunked-prefill-2048-high-gpu-95pct
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+  rapid-risk:
+    description: Rapid-MLX unstable and previously weak profiles, separated from main smoke.
+    task_timeout_seconds: 240
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.5-4b
+    profiles:
+      - thinking-enabled
+      - server-deterministic
+      - fast-prefill-4096
+      - stream-interval-8
+      - pin-system-prompt
+      - cache-memory-35pct
+      - kv-cache-8bit
+      - kv-cache-4bit
+      - mtp
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+  rapid-overnight:
+    description: Focused Rapid-MLX confirmation profiles on 4B and 9B models.
+    task_timeout_seconds: 600
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.5-4b
+      - qwen3.5-9b
+    profiles:
+      - baseline-hermes
+      - chunked-prefill-2048
+      - turboquant
+      - paged-cache
+      - high-gpu-95pct
+      - chunked-prefill-1024
+      - chunked-prefill-4096
+      - chunked-prefill-2048-turboquant
+      - chunked-prefill-2048-paged-cache
+      - chunked-prefill-2048-high-gpu-95pct
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - long_context_recall
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+      - fix_test
+  vllm-mlx-smoke:
+    description: vllm-mlx confirmed one-axis inference tuning profiles on the 4B smoke model.
+    task_timeout_seconds: 240
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.5-4b
+    profiles:
+      - vllm-mtp
+      - vllm-stream-interval-8
+      - vllm-hermes-tools
+      - vllm-ssd-cache
+      - vllm-qwen-tools
+      - vllm-prefill-4096
+      - vllm-chunked-prefill-2048
+      - vllm-kv-cache-4bit
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+  vllm-mlx-risk:
+    description: vllm-mlx failed, redundant, or exploratory profiles separated from the smoke lane.
+    task_timeout_seconds: 300
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.5-4b
+    profiles:
+      - vllm-baseline
+      - vllm-reasoning-qwen3
+      - vllm-paged-cache
+      - vllm-warm-prompts
+      - vllm-deterministic
+      - vllm-kv-cache-8bit
+      - vllm-reasoning-qwen3-qwen-tools
+      - vllm-paged-cache-repeat
+      - vllm-warm-prompts-repeat
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - grep_symbol
+      - bash_fact
+      - edit_file
+      - fix_test
+  vllm-mlx-combo-smoke:
+    description: vllm-mlx combination profiles built from the strongest one-axis smoke results.
+    task_timeout_seconds: 300
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.5-4b
+    profiles:
+      - vllm-mtp-stream-8
+      - vllm-mtp-qwen-tools
+      - vllm-stream-8-qwen-tools
+      - vllm-ssd-cache-stream-8
+      - vllm-prefill-4096-stream-8
+      - vllm-chunked-prefill-2048-stream-8
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+  vllm-mlx-overnight:
+    description: vllm-mlx confirmation profiles on 4B and 9B models, with full repair and long-context probes.
+    task_timeout_seconds: 600
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.5-4b
+      - qwen3.5-9b
+    profiles:
+      - vllm-mtp
+      - vllm-stream-interval-8
+      - vllm-hermes-tools
+      - vllm-ssd-cache
+      - vllm-qwen-tools
+      - vllm-prefill-4096
+      - vllm-chunked-prefill-2048
+      - vllm-kv-cache-4bit
+      - vllm-mtp-repeat
+      - vllm-stream-interval-8-repeat
+      - vllm-hermes-tools-repeat
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - long_context_recall
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+      - fix_test
+  swiftlm-smoke:
+    description: SwiftLM focused smoke profile on the 4B model, centered on the promoted GPU-layer auto thinking configuration.
+    task_timeout_seconds: 240
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.5-4b
+    profiles:
+      - swiftlm-thinking-gpu-layers-auto
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - grep_symbol
+      - bash_fact
+      - edit_file
+      - run_passing_test
+      - fix_test_minimal
+  swiftlm-longctx:
+    description: SwiftLM large dense Qwen long-context and resource profiles.
+    task_timeout_seconds: 600
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.6-27b-ud-q4-k-xl
+    profiles:
+      - swiftlm-thinking-gpu-layers-auto-longctx
+      - swiftlm-thinking-gpu-layers-auto-turbo-kv-longctx
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - long_context_recall
+    tasks:
+      - read_value
+      - grep_symbol
+  swiftlm-moe:
+    description: SwiftLM MoE-focused Qwen profiles for SSD expert streaming and runtime expert routing.
+    task_timeout_seconds: 900
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.6-35b-a3b-ud-q4-k-xl
+    profiles:
+      - swiftlm-thinking-stream-experts-topk-6
+      - swiftlm-thinking-stream-experts-topk-4
+      - swiftlm-thinking-stream-experts-turbo-kv
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - long_context_recall
+    tasks:
+      - read_value
+      - grep_symbol
+      - bash_fact
+      - edit_file
+      - fix_test_minimal
+  swiftlm-risk:
+    description: SwiftLM unstable or exploratory toggles on the 4B model.
+    task_timeout_seconds: 300
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.5-4b
+    profiles:
+      - swiftlm-deterministic
+      - swiftlm-thinking
+      - swiftlm-stream-experts
+      - swiftlm-ssd-prefetch
+      - swiftlm-turbo-kv
+      - swiftlm-prefill-1024
+      - swiftlm-gpu-layers-auto
+      - swiftlm-top-k-40
+      - swiftlm-dflash
+      - swiftlm-thinking-stream-experts
+      - swiftlm-thinking-ssd-prefetch
+      - swiftlm-thinking-dflash
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+    tasks:
+      - read_value
+      - grep_symbol
+      - bash_fact
+      - edit_file
+      - fix_test
+  swiftlm-overnight:
+    description: SwiftLM large MLX overnight profiles on 27B Qwen, 35B-A3B Qwen, and Gemma 31B models.
+    task_timeout_seconds: 1200
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.6-27b-ud-q4-k-xl
+      - qwen3.6-35b-a3b-ud-q4-k-xl
+      - gemma-4-31b-it-q4-k-m
+    profiles:
+      - swiftlm-thinking-gpu-layers-auto
+      - swiftlm-thinking-gpu-layers-auto-longctx
+      - swiftlm-thinking-gpu-layers-auto-turbo-kv-longctx
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - long_context_recall
+    tasks:
+      - read_value
+      - grep_symbol
+      - bash_fact
+      - edit_file
+      - run_passing_test
+      - fix_test_minimal
+      - fix_test
+  pmetal-smoke:
+    description: PMetal OpenAI-compatible serve smoke profiles on a small HF model.
+    task_timeout_seconds: 240
+    engines:
+      - pmetal
+    model_filters:
+      - qwen3-0.6b
+    profiles:
+      - pmetal-baseline
+      - pmetal-max-seq-8192
+      - pmetal-kv-q8
+      - pmetal-no-kv-quant
+      - pmetal-turboquant-q3_5
+      - pmetal-fp8
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+  large-smoke:
+    description: Baseline-only sanity pass across requested large models and MLX engines.
+    task_timeout_seconds: 600
+    engines:
+      - vllm-mlx
+      - rapid-mlx
+      - swiftlm
+    model_filters:
+      - qwen3.6-27b-ud-q4-k-xl
+      - qwen3.6-35b-a3b-ud-q4-k-xl
+      - gemma-4-31b-it-q4-k-m
+    profiles:
+      - vllm-baseline
+      - baseline-hermes
+      - swiftlm-baseline
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+    tasks:
+      - read_value
+  large-full:
+    description: Baseline-only full task pass across requested large models and MLX engines.
+    task_timeout_seconds: 1200
+    engines:
+      - vllm-mlx
+      - rapid-mlx
+      - swiftlm
+    model_filters:
+      - qwen3.6-27b-ud-q4-k-xl
+      - qwen3.6-35b-a3b-ud-q4-k-xl
+      - gemma-4-31b-it-q4-k-m
+    profiles:
+      - vllm-baseline
+      - baseline-hermes
+      - swiftlm-baseline
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+    tasks:
+      - read_value
+      - grep_symbol
+      - bash_fact
+      - edit_file
+      - fix_test
+
+profiles:
+  baseline-hermes:
+    engine: rapid-mlx
+    description: Current Rapid-MLX baseline using Hermes tool parsing and no-thinking mode.
+    command_overrides: {}
+  thinking-enabled:
+    engine: rapid-mlx
+    description: Remove no-thinking so Qwen reasoning can surface through the server parser.
+    command_overrides:
+      remove_args:
+        - --no-thinking
+      append_args:
+        - --reasoning-parser
+        - qwen3
+  server-deterministic:
+    engine: rapid-mlx
+    description: Force deterministic request defaults at the server layer.
+    command_overrides:
+      upsert_args:
+        --default-temperature: "0"
+        --default-top-p: "1"
+  fast-prefill-4096:
+    engine: rapid-mlx
+    description: Increase prefill chunk size for faster long prompt ingestion.
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+  chunked-prefill-2048:
+    engine: rapid-mlx
+    description: Enable scheduler chunked prefill at 2048 tokens.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+  chunked-prefill-1024:
+    engine: rapid-mlx
+    description: Enable scheduler chunked prefill at 1024 tokens.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "1024"
+  chunked-prefill-4096:
+    engine: rapid-mlx
+    description: Enable scheduler chunked prefill at 4096 tokens.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "4096"
+  chunked-prefill-2048-turboquant:
+    engine: rapid-mlx
+    description: Combine 2048-token chunked prefill with TurboQuant V-cache compression.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+      append_args:
+        - --kv-cache-turboquant
+  chunked-prefill-2048-paged-cache:
+    engine: rapid-mlx
+    description: Combine 2048-token chunked prefill with paged KV cache.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+      append_args:
+        - --use-paged-cache
+  chunked-prefill-2048-high-gpu-95pct:
+    engine: rapid-mlx
+    description: Combine 2048-token chunked prefill with 95 percent GPU memory utilization.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --gpu-memory-utilization: "0.95"
+  stream-interval-8:
+    engine: rapid-mlx
+    description: Batch streamed tokens in groups of 8 for throughput.
+    command_overrides:
+      upsert_args:
+        --stream-interval: "8"
+  pin-system-prompt:
+    engine: rapid-mlx
+    description: Pin the system prompt in prefix cache under memory pressure.
+    command_overrides:
+      append_args:
+        - --pin-system-prompt
+  cache-memory-35pct:
+    engine: rapid-mlx
+    description: Increase memory-aware prompt cache budget to 35 percent.
+    command_overrides:
+      upsert_args:
+        --cache-memory-percent: "0.35"
+  kv-cache-8bit:
+    engine: rapid-mlx
+    description: Store prefix cache entries with 8-bit KV quantization.
+    command_overrides:
+      append_args:
+        - --kv-cache-quantization
+      upsert_args:
+        --kv-cache-quantization-bits: "8"
+  kv-cache-4bit:
+    engine: rapid-mlx
+    description: Store prefix cache entries with 4-bit KV quantization.
+    command_overrides:
+      append_args:
+        - --kv-cache-quantization
+      upsert_args:
+        --kv-cache-quantization-bits: "4"
+  turboquant:
+    engine: rapid-mlx
+    description: Enable experimental TurboQuant V-cache compression.
+    command_overrides:
+      append_args:
+        - --kv-cache-turboquant
+  paged-cache:
+    engine: rapid-mlx
+    description: Enable experimental paged KV cache.
+    command_overrides:
+      append_args:
+        - --use-paged-cache
+  mtp:
+    engine: rapid-mlx
+    description: Enable multi-token prediction for compatible models.
+    command_overrides:
+      append_args:
+        - --enable-mtp
+  high-gpu-95pct:
+    engine: rapid-mlx
+    description: Raise Metal memory utilization limit to 95 percent.
+    command_overrides:
+      upsert_args:
+        --gpu-memory-utilization: "0.95"
+  vllm-baseline:
+    engine: vllm-mlx
+    description: Current vllm-mlx baseline from configs/engines.yml.
+    command_overrides: {}
+  vllm-hermes-tools:
+    engine: vllm-mlx
+    description: Enable OpenAI tool choice with Hermes parser.
+    command_overrides:
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - hermes
+  vllm-qwen-tools:
+    engine: vllm-mlx
+    description: Enable OpenAI tool choice with Qwen parser.
+    command_overrides:
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-reasoning-qwen3:
+    engine: vllm-mlx
+    description: Enable Qwen3 reasoning extraction.
+    command_overrides:
+      append_args:
+        - --reasoning-parser
+        - qwen3
+  vllm-reasoning-qwen3-qwen-tools:
+    engine: vllm-mlx
+    description: Enable Qwen tool parsing and Qwen3 reasoning extraction together.
+    command_overrides:
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+        - --reasoning-parser
+        - qwen3
+  vllm-deterministic:
+    engine: vllm-mlx
+    description: Force deterministic request defaults at the server layer.
+    command_overrides:
+      upsert_args:
+        --default-temperature: "0"
+        --default-top-p: "1"
+  vllm-prefill-4096:
+    engine: vllm-mlx
+    description: Increase prefill chunk size for faster long prompt ingestion.
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+  vllm-chunked-prefill-2048:
+    engine: vllm-mlx
+    description: Enable scheduler chunked prefill at 2048 tokens.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+  vllm-stream-interval-8:
+    engine: vllm-mlx
+    description: Batch streamed tokens in groups of 8 for throughput.
+    command_overrides:
+      upsert_args:
+        --stream-interval: "8"
+  vllm-paged-cache:
+    engine: vllm-mlx
+    description: Enable experimental paged KV cache.
+    command_overrides:
+      append_args:
+        - --use-paged-cache
+  vllm-paged-cache-repeat:
+    engine: vllm-mlx
+    description: Repeat paged KV cache after its fix_test failure.
+    command_overrides:
+      append_args:
+        - --use-paged-cache
+  vllm-kv-cache-8bit:
+    engine: vllm-mlx
+    description: Store prefix cache entries with 8-bit KV quantization.
+    command_overrides:
+      append_args:
+        - --kv-cache-quantization
+      upsert_args:
+        --kv-cache-quantization-bits: "8"
+  vllm-kv-cache-4bit:
+    engine: vllm-mlx
+    description: Store prefix cache entries with 4-bit KV quantization.
+    command_overrides:
+      append_args:
+        - --kv-cache-quantization
+      upsert_args:
+        --kv-cache-quantization-bits: "4"
+  vllm-ssd-cache:
+    engine: vllm-mlx
+    description: Enable SSD-tiered prefix cache for long-context agent workloads.
+    command_overrides:
+      upsert_args:
+        --ssd-cache-dir: ".cache/vllm-mlx/ssd-cache"
+        --ssd-cache-max-gb: "20"
+  vllm-warm-prompts:
+    engine: vllm-mlx
+    description: Preload a small agent-style prefix at startup.
+    command_overrides:
+      upsert_args:
+        --warm-prompts: "configs/warm_prompts/agent.json"
+  vllm-warm-prompts-repeat:
+    engine: vllm-mlx
+    description: Repeat warm prompt preload after its edit_file failure.
+    command_overrides:
+      upsert_args:
+        --warm-prompts: "configs/warm_prompts/agent.json"
+  vllm-mtp:
+    engine: vllm-mlx
+    description: Enable multi-token prediction for compatible models.
+    command_overrides:
+      append_args:
+        - --enable-mtp
+  vllm-mtp-repeat:
+    engine: vllm-mlx
+    description: Repeat the top MTP profile to estimate overnight run noise.
+    command_overrides:
+      append_args:
+        - --enable-mtp
+  vllm-stream-interval-8-repeat:
+    engine: vllm-mlx
+    description: Repeat stream interval 8 to estimate overnight run noise.
+    command_overrides:
+      upsert_args:
+        --stream-interval: "8"
+  vllm-hermes-tools-repeat:
+    engine: vllm-mlx
+    description: Repeat Hermes tool parser to estimate overnight run noise.
+    command_overrides:
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - hermes
+  vllm-mtp-stream-8:
+    engine: vllm-mlx
+    description: Combine MTP with stream interval 8.
+    command_overrides:
+      upsert_args:
+        --stream-interval: "8"
+      append_args:
+        - --enable-mtp
+  vllm-mtp-qwen-tools:
+    engine: vllm-mlx
+    description: Combine MTP with Qwen tool parser.
+    command_overrides:
+      append_args:
+        - --enable-mtp
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-stream-8-qwen-tools:
+    engine: vllm-mlx
+    description: Combine stream interval 8 with Qwen tool parser.
+    command_overrides:
+      upsert_args:
+        --stream-interval: "8"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-ssd-cache-stream-8:
+    engine: vllm-mlx
+    description: Combine SSD-tiered prefix cache with stream interval 8.
+    command_overrides:
+      upsert_args:
+        --stream-interval: "8"
+        --ssd-cache-dir: ".cache/vllm-mlx/ssd-cache"
+        --ssd-cache-max-gb: "20"
+  vllm-prefill-4096-stream-8:
+    engine: vllm-mlx
+    description: Combine 4096-token prefill step with stream interval 8.
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "8"
+  vllm-chunked-prefill-2048-stream-8:
+    engine: vllm-mlx
+    description: Combine 2048-token chunked prefill with stream interval 8.
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --stream-interval: "8"
+  swiftlm-baseline:
+    engine: swiftlm
+    description: Current SwiftLM baseline from experiment engine config.
+    command_overrides: {}
+  swiftlm-thinking:
+    engine: swiftlm
+    description: Enable Qwen thinking mode in SwiftLM.
+    command_overrides:
+      append_args:
+        - --thinking
+  swiftlm-thinking-prefill-1024:
+    engine: swiftlm
+    description: Enable SwiftLM thinking and increase prefill evaluation chunk size to 1024.
+    command_overrides:
+      append_args:
+        - --thinking
+      upsert_args:
+        --prefill-size: "1024"
+  swiftlm-thinking-top-k-40:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with top-k sampling set to 40.
+    command_overrides:
+      append_args:
+        - --thinking
+      upsert_args:
+        --top-k: "40"
+  swiftlm-thinking-turbo-kv:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with TurboQuant KV-cache compression.
+    command_overrides:
+      append_args:
+        - --thinking
+        - --turbo-kv
+  swiftlm-thinking-turbo-kv-longctx:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with TurboQuant KV-cache compression and a 32K context window.
+    command_overrides:
+      append_args:
+        - --thinking
+        - --turbo-kv
+      upsert_args:
+        --ctx-size: "32768"
+  swiftlm-thinking-gpu-layers-auto:
+    engine: swiftlm
+    description: Enable SwiftLM thinking and auto-calibrate GPU layer partitioning.
+    command_overrides:
+      append_args:
+        - --thinking
+      upsert_args:
+        --gpu-layers: "auto"
+  swiftlm-thinking-gpu-layers-auto-longctx:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with auto GPU layer partitioning and a 32K context window.
+    command_overrides:
+      append_args:
+        - --thinking
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "32768"
+  swiftlm-thinking-gpu-layers-auto-turbo-kv-longctx:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with auto GPU layer partitioning, TurboQuant KV-cache compression, and a 32K context window.
+    command_overrides:
+      append_args:
+        - --thinking
+        - --turbo-kv
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "32768"
+  swiftlm-deterministic:
+    engine: swiftlm
+    description: Force deterministic server defaults.
+    command_overrides:
+      upsert_args:
+        --temp: "0"
+        --top-p: "1"
+  swiftlm-stream-experts:
+    engine: swiftlm
+    description: Enable SSD expert streaming for MoE-capable models.
+    command_overrides:
+      append_args:
+        - --stream-experts
+  swiftlm-ssd-prefetch:
+    engine: swiftlm
+    description: Enable SwiftLM SSD expert streaming with 16-worker prefetch.
+    command_overrides:
+      append_args:
+        - --stream-experts
+        - --ssd-prefetch
+  swiftlm-thinking-stream-experts:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with SSD expert streaming for MoE-capable models.
+    command_overrides:
+      append_args:
+        - --thinking
+        - --stream-experts
+  swiftlm-thinking-ssd-prefetch:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with SSD expert streaming and prefetch.
+    command_overrides:
+      append_args:
+        - --thinking
+        - --stream-experts
+        - --ssd-prefetch
+  swiftlm-thinking-stream-experts-topk-6:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with SSD expert streaming and route six experts per token.
+    env_overrides:
+      SWIFTLM_TOP_K: "6"
+    command_overrides:
+      append_args:
+        - --thinking
+        - --stream-experts
+  swiftlm-thinking-stream-experts-topk-4:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with SSD expert streaming and route four experts per token.
+    env_overrides:
+      SWIFTLM_TOP_K: "4"
+    command_overrides:
+      append_args:
+        - --thinking
+        - --stream-experts
+  swiftlm-thinking-stream-experts-turbo-kv:
+    engine: swiftlm
+    description: Combine SwiftLM thinking, SSD expert streaming, six-expert routing, and TurboQuant KV-cache compression.
+    env_overrides:
+      SWIFTLM_TOP_K: "6"
+    command_overrides:
+      append_args:
+        - --thinking
+        - --stream-experts
+        - --turbo-kv
+  swiftlm-turbo-kv:
+    engine: swiftlm
+    description: Enable SwiftLM TurboQuant KV-cache compression.
+    command_overrides:
+      append_args:
+        - --turbo-kv
+  swiftlm-prefill-1024:
+    engine: swiftlm
+    description: Increase SwiftLM prefill evaluation chunk size to 1024.
+    command_overrides:
+      upsert_args:
+        --prefill-size: "1024"
+  swiftlm-gpu-layers-auto:
+    engine: swiftlm
+    description: Let SwiftLM auto-calibrate GPU layer partitioning.
+    command_overrides:
+      upsert_args:
+        --gpu-layers: "auto"
+  swiftlm-top-k-40:
+    engine: swiftlm
+    description: Set default top-k sampling to 40.
+    command_overrides:
+      upsert_args:
+        --top-k: "40"
+  swiftlm-dflash:
+    engine: swiftlm
+    description: Enable DFlash speculative decoding for compatible draft models.
+    command_overrides:
+      append_args:
+        - --dflash
+  swiftlm-thinking-dflash:
+    engine: swiftlm
+    description: Enable SwiftLM thinking with DFlash speculative decoding for compatible draft models.
+    command_overrides:
+      append_args:
+        - --thinking
+        - --dflash
+  pmetal-baseline:
+    engine: pmetal
+    description: Current PMetal OpenAI-compatible serve baseline.
+    command_overrides: {}
+  pmetal-continuous-batch:
+    engine: pmetal
+    description: Enable PMetal continuous batching for concurrent request behavior.
+    command_overrides:
+      append_args:
+        - --continuous-batch
+  pmetal-max-seq-8192:
+    engine: pmetal
+    description: Increase PMetal serve KV cache sequence length to 8192.
+    command_overrides:
+      upsert_args:
+        --max-seq-len: "8192"
+  pmetal-kv-q8:
+    engine: pmetal
+    description: Force PMetal 8-bit KV cache quantization.
+    command_overrides:
+      upsert_args:
+        --kv-quant: "8"
+  pmetal-no-kv-quant:
+    engine: pmetal
+    description: Disable PMetal KV cache quantization for fp16 cache control behavior.
+    command_overrides:
+      append_args:
+        - --no-kv-quant
+  pmetal-turboquant-q3_5:
+    engine: pmetal
+    description: Enable PMetal TurboQuant KV cache compression with the q3_5 quality preset.
+    command_overrides:
+      append_args:
+        - --kv-turboquant
+      upsert_args:
+        --kv-turboquant-preset: "q3_5"
+  pmetal-fp8:
+    engine: pmetal
+    description: Quantize PMetal weights to FP8 at load time.
+    command_overrides:
+      append_args:
+        - --fp8

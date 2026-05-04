@@ -18,18 +18,23 @@ class RequestDefaults:
 @dataclass(frozen=True)
 class ModelConfig:
     name: str
-    mlx_ref: str
-    gguf_repo: str
-    gguf_file: str
-    gguf_path: Path
+    mlx_ref: str | None
     context_window: int
+    hf_ref: str | None = None
 
     def ref_for_kind(self, kind: str) -> str:
-        if kind == "mlx":
+        if kind == "mlx" and self.mlx_ref:
             return self.mlx_ref
-        if kind == "gguf":
-            return str(self.gguf_path)
-        raise ValueError(f"Unknown engine kind: {kind}")
+        if kind == "hf" and self.hf_ref:
+            return self.hf_ref
+        raise ValueError(f"Unsupported engine kind: {kind}")
+
+    def supports_kind(self, kind: str) -> bool:
+        if kind == "mlx":
+            return self.mlx_ref is not None
+        if kind == "hf":
+            return self.hf_ref is not None
+        return False
 
 
 @dataclass(frozen=True)
@@ -40,17 +45,22 @@ class EngineConfig:
     proxy_port: int
     executable: Path
     args: tuple[str, ...]
+    cwd: Path | None = None
+    normalize_message_content: bool = False
 
-    def served_model_name(self, model: ModelConfig) -> str:
-        return f"{self.name}-{model.name}"
+    def served_model_name(self, model: ModelConfig, profile: str | None = None) -> str:
+        name = f"{self.name}-{model.name}"
+        if profile:
+            return f"{name}-{profile}"
+        return name
 
-    def command(self, *, host: str, model: ModelConfig) -> list[str]:
-        served_model = self.served_model_name(model)
+    def command(self, *, host: str, model: ModelConfig, served_model: str | None = None) -> list[str]:
+        served_model_name = served_model or self.served_model_name(model)
         values = {
             "host": host,
             "port": str(self.port),
             "model_ref": model.ref_for_kind(self.kind),
-            "served_model": served_model,
+            "served_model": served_model_name,
             "context_window": str(model.context_window),
         }
         return [str(self.executable)] + [arg.format(**values) for arg in self.args]
@@ -71,11 +81,31 @@ class BenchmarkConfig:
     request_defaults: RequestDefaults
     models: tuple[ModelConfig, ...]
     engines: tuple[EngineConfig, ...]
+    experiment_engines: tuple[EngineConfig, ...] = ()
+    large_models: tuple[ModelConfig, ...] = ()
+    experiment_models: tuple[ModelConfig, ...] = ()
 
     def engine_model_pairs(self) -> list[EngineModelPair]:
+        return self._engine_model_pairs(self.engines)
+
+    def experiment_engine_model_pairs(self) -> list[EngineModelPair]:
+        return self._engine_model_pairs(
+            (*self.engines, *self.experiment_engines),
+            models=(*self.models, *self.large_models, *self.experiment_models),
+        )
+
+    def _engine_model_pairs(
+        self,
+        engines: tuple[EngineConfig, ...],
+        *,
+        models: tuple[ModelConfig, ...] | None = None,
+    ) -> list[EngineModelPair]:
+        model_items = models or self.models
         pairs: list[EngineModelPair] = []
-        for engine in self.engines:
-            for model in self.models:
+        for engine in engines:
+            for model in model_items:
+                if not model.supports_kind(engine.kind):
+                    continue
                 pairs.append(
                     EngineModelPair(
                         engine=engine,
@@ -96,28 +126,11 @@ def _require_mapping(value: Any, label: str) -> dict[str, Any]:
 def load_benchmark_config(path: Path) -> BenchmarkConfig:
     data = _require_mapping(yaml.safe_load(path.read_text()), str(path))
     defaults_data = _require_mapping(data["request_defaults"], "request_defaults")
-    models = tuple(
-        ModelConfig(
-            name=item["name"],
-            mlx_ref=item["mlx_ref"],
-            gguf_repo=item["gguf_repo"],
-            gguf_file=item["gguf_file"],
-            gguf_path=Path(item["gguf_path"]),
-            context_window=int(item["context_window"]),
-        )
-        for item in data["models"]
-    )
-    engines = tuple(
-        EngineConfig(
-            name=item["name"],
-            kind=item["kind"],
-            port=int(item["port"]),
-            proxy_port=int(item["proxy_port"]),
-            executable=Path(item["executable"]),
-            args=tuple(str(arg) for arg in item["args"]),
-        )
-        for item in data["engines"]
-    )
+    models = _load_models(data["models"])
+    large_models = _load_models(data.get("large_models", []))
+    experiment_models = _load_models(data.get("experiment_models", []))
+    engines = _load_engines(data["engines"])
+    experiment_engines = _load_engines(data.get("experiment_engines", []))
     return BenchmarkConfig(
         report_root=Path(data["report_root"]),
         host=data["host"],
@@ -129,4 +142,41 @@ def load_benchmark_config(path: Path) -> BenchmarkConfig:
         ),
         models=models,
         engines=engines,
+        experiment_engines=experiment_engines,
+        large_models=large_models,
+        experiment_models=experiment_models,
+    )
+
+
+def _load_models(items: list[dict[str, Any]]) -> tuple[ModelConfig, ...]:
+    return tuple(
+        ModelConfig(
+            name=item["name"],
+            mlx_ref=_optional_string(item.get("mlx_ref")),
+            context_window=int(item["context_window"]),
+            hf_ref=_optional_string(item.get("hf_ref")),
+        )
+        for item in items
+    )
+
+
+def _optional_string(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(value)
+
+
+def _load_engines(items: list[dict[str, Any]]) -> tuple[EngineConfig, ...]:
+    return tuple(
+        EngineConfig(
+            name=item["name"],
+            kind=item["kind"],
+            port=int(item["port"]),
+            proxy_port=int(item["proxy_port"]),
+            executable=Path(item["executable"]),
+            args=tuple(str(arg) for arg in item["args"]),
+            cwd=Path(item["cwd"]) if item.get("cwd") else None,
+            normalize_message_content=bool(item.get("normalize_message_content", False)),
+        )
+        for item in items
     )

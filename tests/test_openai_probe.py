@@ -8,6 +8,9 @@ from benchmarks.openai_probe import (
     estimate_tokens,
     parse_sse_chunks,
     run_chat_probe,
+    run_json_object_probe,
+    run_long_context_recall_probe,
+    run_multi_turn_probe,
     run_tool_shape_probe,
 )
 
@@ -299,3 +302,107 @@ def test_run_tool_shape_probe_preserves_json_parse_failure():
     assert result.status_code == 200
     assert "Invalid JSON response" in result.error
     assert "not json" in result.error
+
+
+def test_run_tool_shape_probe_can_force_required_tool_choice():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["tool_choice"] == {"type": "function", "function": {"name": "lookup_value"}}
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {
+                                    "type": "function",
+                                    "function": {"name": "lookup_value", "arguments": json.dumps({"key": "alpha"})},
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    result = run_tool_shape_probe(
+        base_url="http://test-server/v1",
+        model="test-model",
+        defaults=DEFAULTS,
+        name="tool_required",
+        required=True,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.ok is True
+    assert result.name == "tool_required"
+    assert result.response_shape == "valid_tool_calls"
+
+
+def test_run_multi_turn_probe_sends_system_and_user_messages():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert [message["role"] for message in payload["messages"]] == ["system", "user", "assistant", "user"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "memory ok"}}]})
+
+    result = run_multi_turn_probe(
+        base_url="http://test-server/v1",
+        model="test-model",
+        defaults=DEFAULTS,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.ok is True
+    assert result.name == "multi_turn"
+    assert result.response_shape == "chat"
+
+
+def test_run_json_object_probe_requires_parseable_json_object():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["response_format"] == {"type": "json_object"}
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"status":"ok","value":17}'}}]})
+
+    result = run_json_object_probe(
+        base_url="http://test-server/v1",
+        model="test-model",
+        defaults=DEFAULTS,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.ok is True
+    assert result.name == "json_object"
+    assert result.response_shape == "json_object"
+
+
+def test_run_json_object_probe_rejects_text_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": "status ok"}}]})
+
+    result = run_json_object_probe(
+        base_url="http://test-server/v1",
+        model="test-model",
+        defaults=DEFAULTS,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.ok is False
+    assert result.response_shape == "text_fallback"
+
+
+def test_run_long_context_recall_probe_checks_marker():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert "LONG_CONTEXT_MARKER=cedar-91" in payload["messages"][0]["content"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "cedar-91"}}]})
+
+    result = run_long_context_recall_probe(
+        base_url="http://test-server/v1",
+        model="test-model",
+        defaults=DEFAULTS,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.ok is True
+    assert result.name == "long_context_recall"

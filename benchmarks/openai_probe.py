@@ -131,9 +131,16 @@ def run_tool_shape_probe(
     base_url: str,
     model: str,
     defaults: RequestDefaults,
+    name: str = "tool_shape",
+    required: bool = False,
     transport: httpx.BaseTransport | None = None,
 ) -> ProbeResult:
     started = time.monotonic()
+    tool_choice: str | dict[str, Any]
+    if required:
+        tool_choice = {"type": "function", "function": {"name": "lookup_value"}}
+    else:
+        tool_choice = "auto"
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": "Use the lookup_value tool for key alpha."}],
@@ -151,7 +158,7 @@ def run_tool_shape_probe(
                 },
             }
         ],
-        "tool_choice": "auto",
+        "tool_choice": tool_choice,
         "temperature": defaults.temperature,
         "top_p": defaults.top_p,
         "max_tokens": defaults.max_tokens,
@@ -161,12 +168,12 @@ def run_tool_shape_probe(
             response = client.post(_chat_completions_url(base_url), json=payload)
         elapsed = time.monotonic() - started
         if response.status_code >= 400:
-            return _response_error_result(name="tool_shape", response=response, started=started, shape="http_error")
+            return _response_error_result(name=name, response=response, started=started, shape="http_error")
 
         response_payload, json_error = _json_payload_or_error(response)
         if json_error is not None:
             return _response_error_result(
-                name="tool_shape",
+                name=name,
                 response=response,
                 started=started,
                 shape="error",
@@ -174,7 +181,7 @@ def run_tool_shape_probe(
             )
         shape = classify_tool_response(response_payload)
         return ProbeResult(
-            name="tool_shape",
+            name=name,
             ok=response.status_code < 400 and shape == "valid_tool_calls",
             status_code=response.status_code,
             elapsed_seconds=elapsed,
@@ -184,7 +191,78 @@ def run_tool_shape_probe(
             response_shape=shape,
         )
     except Exception as exc:
-        return _error_result(name="tool_shape", started=started, error=exc)
+        return _error_result(name=name, started=started, error=exc)
+
+
+def run_multi_turn_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    transport: httpx.BaseTransport | None = None,
+) -> ProbeResult:
+    messages = [
+        {"role": "system", "content": "You are checking multi-turn state handling."},
+        {"role": "user", "content": "Remember the marker: memory ok."},
+        {"role": "assistant", "content": "I will remember the marker."},
+        {"role": "user", "content": "Reply with only the marker."},
+    ]
+    return _run_content_probe(
+        base_url=base_url,
+        model=model,
+        defaults=defaults,
+        name="multi_turn",
+        messages=messages,
+        is_ok=lambda content: "memory ok" in content.lower(),
+        response_shape_for=lambda content: "chat",
+        transport=transport,
+    )
+
+
+def run_json_object_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    transport: httpx.BaseTransport | None = None,
+) -> ProbeResult:
+    return _run_content_probe(
+        base_url=base_url,
+        model=model,
+        defaults=defaults,
+        name="json_object",
+        messages=[
+            {
+                "role": "user",
+                "content": 'Return exactly a JSON object with keys "status" and "value".',
+            }
+        ],
+        is_ok=_is_json_object,
+        response_shape_for=lambda content: "json_object" if _is_json_object(content) else "text_fallback",
+        extra_payload={"response_format": {"type": "json_object"}},
+        transport=transport,
+    )
+
+
+def run_long_context_recall_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    transport: httpx.BaseTransport | None = None,
+) -> ProbeResult:
+    filler = " ".join(f"context-{index}" for index in range(800))
+    prompt = f"{filler}\nLONG_CONTEXT_MARKER=cedar-91\n{filler}\nReply with only the marker value."
+    return _run_content_probe(
+        base_url=base_url,
+        model=model,
+        defaults=defaults,
+        name="long_context_recall",
+        messages=[{"role": "user", "content": prompt}],
+        is_ok=lambda content: "cedar-91" in content,
+        response_shape_for=lambda content: "chat",
+        transport=transport,
+    )
 
 
 def _chat_completions_url(base_url: str) -> str:
@@ -200,6 +278,74 @@ def _chat_payload(model: str, prompt: str, defaults: RequestDefaults, stream: bo
         "max_tokens": defaults.max_tokens,
         "stream": stream,
     }
+
+
+def _messages_payload(
+    model: str,
+    messages: list[dict[str, str]],
+    defaults: RequestDefaults,
+    extra_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "model": model,
+        "messages": messages,
+        "temperature": defaults.temperature,
+        "top_p": defaults.top_p,
+        "max_tokens": defaults.max_tokens,
+        "stream": False,
+    }
+    if extra_payload:
+        payload.update(extra_payload)
+    return payload
+
+
+def _run_content_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    name: str,
+    messages: list[dict[str, str]],
+    is_ok,
+    response_shape_for,
+    extra_payload: dict[str, Any] | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> ProbeResult:
+    started = time.monotonic()
+    try:
+        with httpx.Client(timeout=defaults.timeout_seconds, transport=transport) as client:
+            response = client.post(
+                _chat_completions_url(base_url),
+                json=_messages_payload(model, messages, defaults, extra_payload=extra_payload),
+            )
+        elapsed = time.monotonic() - started
+        if response.status_code >= 400:
+            return _response_error_result(name=name, response=response, started=started, shape="http_error")
+        payload, json_error = _json_payload_or_error(response)
+        if json_error is not None:
+            return _response_error_result(name=name, response=response, started=started, shape="error", error=json_error)
+        content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+        output_tokens = estimate_tokens(content)
+        return ProbeResult(
+            name=name,
+            ok=response.status_code < 400 and isinstance(content, str) and is_ok(content),
+            status_code=response.status_code,
+            elapsed_seconds=elapsed,
+            ttft_seconds=None,
+            output_tokens=output_tokens,
+            tokens_per_second=output_tokens / elapsed if elapsed > 0 else None,
+            response_shape=response_shape_for(content if isinstance(content, str) else ""),
+        )
+    except Exception as exc:
+        return _error_result(name=name, started=started, error=exc)
+
+
+def _is_json_object(content: str) -> bool:
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(payload, dict)
 
 
 def _run_streaming_chat_probe(

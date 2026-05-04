@@ -9,6 +9,7 @@ description = "Benchmark local Apple Silicon LLM servers as OMP backends"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
+  "huggingface-hub>=0.31",
   "httpx>=0.28",
   "pydantic>=2.8",
   "pyyaml>=6.0",

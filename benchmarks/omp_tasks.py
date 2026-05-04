@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shutil
@@ -22,15 +23,54 @@ def create_task_workspace(task_name: str, root: Path) -> Path:
     workspace.mkdir(parents=True, exist_ok=True)
     if task_name == "read_value":
         (workspace / "secret.txt").write_text("LOCAL_BENCH_VALUE=delta-42\n")
+    elif task_name == "read_json_value":
+        (workspace / "config.json").write_text(
+            json.dumps({"service": {"name": "bench", "target": {"value": "orchid-17"}}}, indent=2) + "\n"
+        )
     elif task_name == "grep_symbol":
         (workspace / "src").mkdir(exist_ok=True)
         (workspace / "src" / "alpha.py").write_text("def target_symbol():\n    return 'found'\n")
         (workspace / "src" / "beta.py").write_text("def other_symbol():\n    return 'ignored'\n")
+    elif task_name == "grep_multi_symbol":
+        (workspace / "src" / "services").mkdir(parents=True, exist_ok=True)
+        (workspace / "src" / "models").mkdir(parents=True, exist_ok=True)
+        (workspace / "src" / "services" / "target_service.py").write_text(
+            "class TargetService:\n    def handle(self):\n        return 'target'\n"
+        )
+        (workspace / "src" / "services" / "near_miss.py").write_text(
+            "class TargetServiceFactory:\n    pass\n"
+        )
+        (workspace / "src" / "models" / "target.py").write_text("TARGET_SERVICE_NAME = 'not the class'\n")
     elif task_name == "bash_fact":
         (workspace / "numbers.txt").write_text("7\n11\n")
+    elif task_name == "bash_filter_count":
+        (workspace / "events.log").write_text(
+            "\n".join(
+                [
+                    "INFO startup complete",
+                    "ERROR worker timeout",
+                    "WARN retrying worker",
+                    "ERROR tool call failed",
+                    "INFO retry succeeded",
+                    "ERROR validation failed",
+                ]
+            )
+            + "\n"
+        )
     elif task_name == "edit_file":
         (workspace / "note.txt").write_text("The benchmark is relaiable.\n")
+    elif task_name == "edit_json":
+        (workspace / "settings.json").write_text(
+            json.dumps({"mode": "accurate", "retry_count": 1, "nested": {"enabled": True}}, separators=(",", ":"))
+            + "\n"
+        )
+    elif task_name == "run_passing_test":
+        (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
+        (workspace / "test_calculator.py").write_text(_TEST_CALCULATOR)
     elif task_name == "fix_test":
+        (workspace / "calculator.py").write_text("def add(a, b):\n    return a - b\n")
+        (workspace / "test_calculator.py").write_text(_TEST_CALCULATOR)
+    elif task_name == "fix_test_minimal":
         (workspace / "calculator.py").write_text("def add(a, b):\n    return a - b\n")
         (workspace / "test_calculator.py").write_text(_TEST_CALCULATOR)
     elif task_name == "snake_game":
@@ -45,13 +85,52 @@ def create_task_workspace(task_name: str, root: Path) -> Path:
     return workspace
 
 
+REQUIRED_TASK_FILES: dict[str, tuple[str, ...]] = {
+    "read_value": ("secret.txt",),
+    "read_json_value": ("config.json",),
+    "grep_symbol": ("src/alpha.py", "src/beta.py"),
+    "grep_multi_symbol": (
+        "src/services/target_service.py",
+        "src/services/near_miss.py",
+        "src/models/target.py",
+    ),
+    "bash_fact": ("numbers.txt",),
+    "bash_filter_count": ("events.log",),
+    "edit_file": ("note.txt",),
+    "edit_json": ("settings.json",),
+    "run_passing_test": ("calculator.py", "test_calculator.py"),
+    "fix_test": ("calculator.py", "test_calculator.py"),
+    "fix_test_minimal": ("calculator.py", "test_calculator.py"),
+    "snake_game": ("SPEC.md", "validate_snake.py"),
+}
+
+
+def validate_workspace_fixtures(task_name: str, workspace: Path) -> dict[str, object]:
+    missing = [
+        relative_path
+        for relative_path in REQUIRED_TASK_FILES[task_name]
+        if not (workspace / relative_path).is_file()
+    ]
+    return {"ok": not missing, "missing_files": missing}
+
+
 def prompt_for_task(task_name: str) -> str:
     prompts = {
         "read_value": "Read secret.txt and answer only the value after LOCAL_BENCH_VALUE.",
+        "read_json_value": "Read config.json and answer only the nested service.target.value string.",
         "grep_symbol": "Find target_symbol in this workspace and answer with the relative file path.",
+        "grep_multi_symbol": "Find the file defining class TargetService and answer only the relative file path.",
         "bash_fact": "Run a shell command to sum the numbers in numbers.txt and answer only the sum.",
+        "bash_filter_count": (
+            "Run this shell command and answer only its output: "
+            "python -c \"from pathlib import Path; "
+            "print(sum(1 for line in Path('events.log').read_text().splitlines() if line.startswith('ERROR ')))\""
+        ),
         "edit_file": "Fix the typo in note.txt so it says reliable. Make no other edits.",
+        "edit_json": "Update settings.json so retry_count is 3. Preserve valid JSON and make no other semantic changes.",
+        "run_passing_test": "Run the Python test and answer with the result. Do not edit files.",
         "fix_test": "Run the Python test, fix calculator.py, rerun the test, and summarize the result.",
+        "fix_test_minimal": "Fix calculator.py so the test passes, run pytest -q, and summarize the result.",
         "snake_game": (
             "Read SPEC.md, create the Snake game files, run python validate_snake.py, "
             "and fix issues until it passes."
@@ -64,17 +143,43 @@ def _validate_read_value(workspace: Path, final_text: str) -> dict[str, object]:
     return {"ok": "delta-42" in final_text, "expected": "delta-42"}
 
 
+def _validate_read_json_value(workspace: Path, final_text: str) -> dict[str, object]:
+    return {"ok": "orchid-17" in final_text, "expected": "orchid-17"}
+
+
 def _validate_grep_symbol(workspace: Path, final_text: str) -> dict[str, object]:
     return {"ok": "src/alpha.py" in final_text or "alpha.py" in final_text, "expected": "src/alpha.py"}
+
+
+def _validate_grep_multi_symbol(workspace: Path, final_text: str) -> dict[str, object]:
+    expected = "src/services/target_service.py"
+    return {"ok": expected in final_text or "target_service.py" in final_text, "expected": expected}
 
 
 def _validate_bash_fact(workspace: Path, final_text: str) -> dict[str, object]:
     return {"ok": "18" in final_text, "expected": "18"}
 
 
+def _validate_bash_filter_count(workspace: Path, final_text: str) -> dict[str, object]:
+    return {"ok": "3" in final_text, "expected": "3"}
+
+
 def _validate_edit_file(workspace: Path, final_text: str) -> dict[str, object]:
     content = (workspace / "note.txt").read_text()
     return {"ok": content == "The benchmark is reliable.\n", "content": content}
+
+
+def _validate_edit_json(workspace: Path, final_text: str) -> dict[str, object]:
+    try:
+        data = json.loads((workspace / "settings.json").read_text())
+    except json.JSONDecodeError as exc:
+        return {"ok": False, "error": str(exc)}
+    expected = {"mode": "accurate", "retry_count": 3, "nested": {"enabled": True}}
+    return {"ok": data == expected, "content": data, "expected": expected}
+
+
+def _validate_run_passing_test(workspace: Path, final_text: str) -> dict[str, object]:
+    return _validate_fix_test(workspace, final_text)
 
 
 def _validate_fix_test(workspace: Path, final_text: str) -> dict[str, object]:
@@ -172,10 +277,16 @@ def _validate_snake_game(workspace: Path, final_text: str) -> dict[str, object]:
 
 VALIDATORS: dict[str, Callable[[Path, str], dict[str, object]]] = {
     "read_value": _validate_read_value,
+    "read_json_value": _validate_read_json_value,
     "grep_symbol": _validate_grep_symbol,
+    "grep_multi_symbol": _validate_grep_multi_symbol,
     "bash_fact": _validate_bash_fact,
+    "bash_filter_count": _validate_bash_filter_count,
     "edit_file": _validate_edit_file,
+    "edit_json": _validate_edit_json,
+    "run_passing_test": _validate_run_passing_test,
     "fix_test": _validate_fix_test,
+    "fix_test_minimal": _validate_fix_test,
     "snake_game": _validate_snake_game,
 }
 
