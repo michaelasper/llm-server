@@ -7,9 +7,10 @@ PROJECT_ROOT = "{{config_root}}"
 BENCH_VENV = "{{config_root}}/.venvs/bench"
 VLLM_MLX_VENV = "{{config_root}}/.venvs/vllm-mlx"
 RAPID_MLX_VENV = "{{config_root}}/.venvs/rapid-mlx"
+OMLX_VENV = "{{config_root}}/.venvs/omlx"
 SWIFTLM_DIR = "{{config_root}}/.cache/swiftlm/SwiftLM"
-PMETAL_DIR = "{{config_root}}/.cache/pmetal"
-PMETAL_COMMIT = "f630f4dd1e6b0ed3cb279ea4c048888e7b4f86c0"
+LLAMA_CPP_DIR = "{{config_root}}/.cache/llama.cpp"
+LLAMA_CPP_SERVER = "{{config_root}}/.cache/llama.cpp/build/bin/llama-server"
 HF_HOME = "{{config_root}}/.cache/huggingface"
 HF_HUB_CACHE = "{{config_root}}/.cache/huggingface/hub"
 PYTHONPATH = "{{config_root}}"
@@ -37,7 +38,16 @@ run = [
 description = "Install rapid-mlx into its isolated venv"
 run = [
   "uv venv ${RAPID_MLX_VENV} --python 3.12.6 --allow-existing",
-  "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx==0.6.8",
+  "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx",
+  "${RAPID_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('rapid-mlx ' + version('rapid-mlx'))\"",
+]
+
+[tasks.install-omlx]
+description = "Install oMLX into its isolated venv"
+run = [
+  "uv venv ${OMLX_VENV} --python 3.12.6 --allow-existing",
+  "uv pip install --python ${OMLX_VENV}/bin/python git+https://github.com/jundot/omlx.git",
+  "${OMLX_VENV}/bin/omlx --help",
 ]
 
 [tasks.install-swiftlm]
@@ -48,25 +58,30 @@ run = [
   "cd ${SWIFTLM_DIR} && ./build.sh",
 ]
 
-[tasks.install-pmetal]
-description = "Install PMetal with OpenAI-compatible serve support"
+[tasks.install-llama-cpp]
+description = "Clone and build llama.cpp server with Metal support"
 run = [
-  "mkdir -p ${PMETAL_DIR}/target",
-  "CARGO_TARGET_DIR=${PMETAL_DIR}/target cargo install --git https://github.com/Epistates/pmetal.git --rev ${PMETAL_COMMIT} --no-default-features --features serve --root ${PMETAL_DIR} --force pmetal",
-  "${PMETAL_DIR}/bin/pmetal --version",
+  "test -d ${LLAMA_CPP_DIR}/.git || git clone https://github.com/ggml-org/llama.cpp ${LLAMA_CPP_DIR}",
+  "cmake -S ${LLAMA_CPP_DIR} -B ${LLAMA_CPP_DIR}/build -DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release",
+  "cmake --build ${LLAMA_CPP_DIR}/build --target llama-server -j $(sysctl -n hw.logicalcpu)",
+  "${LLAMA_CPP_SERVER} --version",
 ]
 
 [tasks.install-engines]
 description = "Install all local inference server engines"
-depends = ["install-vllm-mlx", "install-rapid-mlx", "install-swiftlm", "install-pmetal"]
+depends = ["install-vllm-mlx", "install-rapid-mlx", "install-omlx", "install-swiftlm", "install-llama-cpp"]
 
 [tasks.upgrade-rapid-mlx]
 description = "Upgrade Rapid-MLX in its isolated venv"
 run = [
   "uv venv ${RAPID_MLX_VENV} --python 3.12.6 --allow-existing",
-  "uv pip install --python ${RAPID_MLX_VENV}/bin/python --upgrade rapid-mlx==0.6.8",
-  "${RAPID_MLX_VENV}/bin/rapid-mlx --version",
+  "uv pip install --python ${RAPID_MLX_VENV}/bin/python --upgrade --refresh-package rapid-mlx rapid-mlx",
+  "${RAPID_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('rapid-mlx ' + version('rapid-mlx'))\"",
 ]
+
+[tasks.upgrade-rapid]
+description = "Alias for upgrading Rapid-MLX"
+depends = ["upgrade-rapid-mlx"]
 
 [tasks.upgrade-vllm-mlx]
 description = "Upgrade vllm-mlx in its isolated venv"
@@ -74,6 +89,14 @@ run = [
   "uv venv ${VLLM_MLX_VENV} --python 3.12.6 --allow-existing",
   "uv pip install --python ${VLLM_MLX_VENV}/bin/python --upgrade --force-reinstall git+https://github.com/waybarrios/vllm-mlx.git",
   "${VLLM_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('vllm-mlx ' + version('vllm-mlx'))\"",
+]
+
+[tasks.upgrade-omlx]
+description = "Upgrade oMLX in its isolated venv"
+run = [
+  "uv venv ${OMLX_VENV} --python 3.12.6 --allow-existing",
+  "uv pip install --python ${OMLX_VENV}/bin/python --upgrade --force-reinstall git+https://github.com/jundot/omlx.git",
+  "${OMLX_VENV}/bin/python -c \"from importlib.metadata import version; print('omlx ' + version('omlx'))\"",
 ]
 
 [tasks.upgrade-swiftlm]
@@ -85,39 +108,47 @@ run = [
   "cd ${SWIFTLM_DIR} && ./build.sh",
 ]
 
-[tasks.upgrade-pmetal]
-description = "Reinstall PMetal from the pinned upstream commit"
+[tasks.upgrade-llama-cpp]
+description = "Update and rebuild llama.cpp server with Metal support"
 run = [
-  "mkdir -p ${PMETAL_DIR}/target",
-  "CARGO_TARGET_DIR=${PMETAL_DIR}/target cargo install --git https://github.com/Epistates/pmetal.git --rev ${PMETAL_COMMIT} --no-default-features --features serve --root ${PMETAL_DIR} --force pmetal",
-  "${PMETAL_DIR}/bin/pmetal --version",
+  "test -d ${LLAMA_CPP_DIR}/.git || git clone https://github.com/ggml-org/llama.cpp ${LLAMA_CPP_DIR}",
+  "cd ${LLAMA_CPP_DIR} && git pull --ff-only",
+  "cmake -S ${LLAMA_CPP_DIR} -B ${LLAMA_CPP_DIR}/build -DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release",
+  "cmake --build ${LLAMA_CPP_DIR}/build --target llama-server -j $(sysctl -n hw.logicalcpu)",
+  "${LLAMA_CPP_SERVER} --version",
 ]
 
 [tasks.upgrade-engines]
 description = "Upgrade all local inference server engines"
-depends = ["upgrade-rapid-mlx", "upgrade-vllm-mlx", "upgrade-swiftlm", "upgrade-pmetal"]
+depends = ["upgrade-rapid-mlx", "upgrade-vllm-mlx", "upgrade-omlx", "upgrade-swiftlm", "upgrade-llama-cpp"]
 
 [tasks.server-versions]
 description = "Print local inference server versions"
 run = [
   "test ! -x ${RAPID_MLX_VENV}/bin/rapid-mlx || ${RAPID_MLX_VENV}/bin/rapid-mlx --version",
   "test ! -x ${VLLM_MLX_VENV}/bin/python || ${VLLM_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('vllm-mlx ' + version('vllm-mlx'))\"",
+  "test ! -x ${OMLX_VENV}/bin/python || ${OMLX_VENV}/bin/python -c \"from importlib.metadata import version; print('omlx ' + version('omlx'))\"",
   "test ! -d ${SWIFTLM_DIR}/.git || git -C ${SWIFTLM_DIR} rev-parse --short HEAD",
-  "test ! -x ${PMETAL_DIR}/bin/pmetal || ${PMETAL_DIR}/bin/pmetal --version",
+  "test ! -x ${LLAMA_CPP_SERVER} || ${LLAMA_CPP_SERVER} --version",
 ]
 
 [tasks.models-large-mlx]
 description = "Preload requested large MLX artifacts into the Hugging Face cache"
 depends = ["sync"]
 run = [
-  "${BENCH_VENV}/bin/hf download Brooooooklyn/Qwen3.6-27B-UD-Q4_K_XL-mlx",
-  "${BENCH_VENV}/bin/hf download Brooooooklyn/Qwen3.6-35B-A3B-UD-Q4_K_XL-mlx",
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-27B-4bit",
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
   "${BENCH_VENV}/bin/hf download mlx-community/gemma-4-31b-it-4bit",
 ]
 
+[tasks.models-large-gguf]
+description = "Preload the Qwen 35B A3B GGUF artifact for llama.cpp comparison"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/hf download unsloth/Qwen3.6-35B-A3B-GGUF Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --local-dir .cache/gguf/qwen3.6-35b-a3b-ud-q4-k-xl"
+
 [tasks.models-large]
-description = "Preload requested large MLX artifacts"
-depends = ["models-large-mlx"]
+description = "Preload requested large MLX and GGUF artifacts"
+depends = ["models-large-mlx", "models-large-gguf"]
 
 [tasks.bench]
 description = "Run the full benchmark matrix"
@@ -134,80 +165,157 @@ description = "Run the 4B-only benchmark matrix"
 depends = ["sync"]
 run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines.yml --model-filter qwen3.5-4b"
 
-[tasks.bench-rapid-smoke]
-description = "Run Rapid-MLX experiment smoke profiles on the 4B model"
-depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-smoke"
+[tasks.bench-rapid-prefix-cache-debug]
+description = "Capture Rapid-MLX Qwen 35B prefix-cache DEBUG logs for issue #214"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.rapid_prefix_cache_debug",
+]
 
-[tasks.bench-rapid-risk]
-description = "Run Rapid-MLX separated risk profiles on the 4B model"
+[tasks.bench-rapid-prefix-cache-debug-bg]
+description = "Launch the Rapid-MLX prefix-cache DEBUG repro detached"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-risk"
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-prefix-cache-debug -- mise run bench-rapid-prefix-cache-debug"
 
-[tasks.bench-rapid-overnight]
-description = "Run Rapid-MLX experiment profiles on the 4B and 9B models"
-depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-overnight"
+[tasks.bench-rapid-0615-cache-compat-gate]
+description = "Run the Rapid-MLX 0.6.15 Qwen 35B cache/tool compatibility canary"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-0615-cache-compat-gate",
+]
 
-[tasks.bench-vllm-mlx-smoke]
-description = "Run vllm-mlx experiment smoke profiles on the 4B model"
+[tasks.bench-rapid-0615-cache-compat-gate-bg]
+description = "Launch the Rapid-MLX 0.6.15 Qwen 35B cache/tool compatibility canary detached"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-smoke"
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-0615-cache-compat-gate -- mise run bench-rapid-0615-cache-compat-gate"
 
-[tasks.bench-vllm-mlx-risk]
-description = "Run vllm-mlx separated risk profiles on the 4B model"
-depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-risk"
+[tasks.bench-rapid-0615-omp-compat-gate]
+description = "Run one Rapid-MLX 0.6.15 Qwen 35B OMP message-shape compatibility check"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-0615-omp-compat-gate",
+]
 
-[tasks.bench-vllm-mlx-combo-smoke]
-description = "Run vllm-mlx combination smoke profiles on the 4B model"
+[tasks.bench-rapid-0615-omp-compat-gate-bg]
+description = "Launch the Rapid-MLX 0.6.15 OMP compatibility check detached"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-combo-smoke"
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-0615-omp-compat-gate -- mise run bench-rapid-0615-omp-compat-gate"
 
-[tasks.bench-vllm-mlx-overnight]
-description = "Run vllm-mlx experiment profiles on the 4B and 9B models"
-depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-overnight"
+[tasks.bench-rapid-0615-context-gate]
+description = "Run Rapid-MLX 0.6.15 Qwen 35B 135K context candidates"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-0615-context-gate",
+]
 
-[tasks.bench-swiftlm-smoke]
-description = "Run SwiftLM experiment smoke profiles on the 4B model"
+[tasks.bench-rapid-0615-context-gate-bg]
+description = "Launch the Rapid-MLX 0.6.15 135K context gate detached"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-smoke"
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-0615-context-gate -- mise run bench-rapid-0615-context-gate"
 
-[tasks.bench-swiftlm-risk]
-description = "Run SwiftLM separated risk profiles on the 4B model"
+[tasks.bench-omlx-large-gate]
+description = "Run the reusable oMLX Qwen 35B A3B cache gate"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-risk"
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.omlx_setup --config configs/engines.yml --experiments configs/experiments.yml --mode omlx-large-gate",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode omlx-large-gate",
+]
 
-[tasks.bench-swiftlm-longctx]
-description = "Run SwiftLM long-context profiles on the large dense Qwen model"
+[tasks.bench-omlx-large-gate-bg]
+description = "Launch the reusable oMLX Qwen 35B A3B cache gate detached"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-longctx"
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name omlx-large-gate -- mise run bench-omlx-large-gate"
 
-[tasks.bench-swiftlm-moe]
-description = "Run SwiftLM MoE profiles on the large Qwen A3B model"
+[tasks.bench-omlx-cache-lifecycle-gate]
+description = "Run oMLX Qwen 35B 200K SSD-cache lifecycle stress"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-moe"
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.omlx_setup --config configs/engines.yml --experiments configs/experiments.yml --mode omlx-cache-lifecycle-gate",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode omlx-cache-lifecycle-gate",
+]
 
-[tasks.bench-swiftlm-overnight]
-description = "Run SwiftLM experiment profiles on the large MLX models"
+[tasks.bench-omlx-cache-lifecycle-gate-bg]
+description = "Launch the oMLX Qwen 35B 200K SSD-cache lifecycle stress detached"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode swiftlm-overnight"
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name omlx-cache-lifecycle-gate -- mise run bench-omlx-cache-lifecycle-gate"
 
-[tasks.bench-pmetal-smoke]
-description = "Run PMetal experiment smoke profiles on the small HF model"
-depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode pmetal-smoke"
+[tasks.bench-mlx-long-agentic-gate]
+description = "Run long 200K Qwen 35B agentic OMP workloads across vllm-mlx, oMLX, and llama.cpp"
+depends = ["sync", "install-llama-cpp"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/hf download unsloth/Qwen3.6-35B-A3B-GGUF Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --local-dir .cache/gguf/qwen3.6-35b-a3b-ud-q4-k-xl",
+  "${BENCH_VENV}/bin/python -m benchmarks.omlx_setup --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-long-agentic-gate",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-long-agentic-gate",
+]
 
-[tasks.bench-large-smoke]
-description = "Run baseline sanity checks across requested large models and MLX engines"
+[tasks.bench-mlx-long-agentic-gate-bg]
+description = "Launch the long 200K Qwen 35B agentic OMP workload gate detached"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode large-smoke"
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name mlx-long-agentic-gate -- mise run bench-mlx-long-agentic-gate"
 
-[tasks.bench-large-full]
-description = "Run baseline full task checks across requested large models and MLX engines"
+[tasks.bench-vllm-mlx-tool-compliance-gate]
+description = "Run narrow vllm-mlx Qwen 35B A3B required-tool compliance profiles"
 depends = ["sync"]
-run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode large-full"
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-tool-compliance-gate",
+]
+
+[tasks.bench-vllm-mlx-tool-compliance-gate-bg]
+description = "Launch narrow vllm-mlx Qwen 35B A3B required-tool compliance profiles detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name vllm-mlx-tool-compliance-gate -- mise run bench-vllm-mlx-tool-compliance-gate"
+
+[tasks.bench-vllm-mlx-qwen35-repair-loop-gate]
+description = "Run focused vllm-mlx Qwen 35B A3B repo repair-loop profiles after upgrading vllm-mlx"
+depends = ["sync", "upgrade-vllm-mlx"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-qwen35-repair-loop-gate",
+]
+
+[tasks.bench-vllm-mlx-qwen35-repair-loop-gate-bg]
+description = "Launch the focused vllm-mlx Qwen 35B A3B repair-loop gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name vllm-mlx-qwen35-repair-loop-gate -- mise run bench-vllm-mlx-qwen35-repair-loop-gate"
+
+[tasks.bench-omp147-read-summary-gate]
+description = "Run paired OMP 14.7 read-summary on/off profiles across Qwen 35B production contenders"
+depends = ["sync", "install-llama-cpp"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/hf download unsloth/Qwen3.6-35B-A3B-GGUF Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --local-dir .cache/gguf/qwen3.6-35b-a3b-ud-q4-k-xl",
+  "${BENCH_VENV}/bin/python -m benchmarks.omlx_setup --config configs/engines.yml --experiments configs/experiments.yml --mode omp147-read-summary-gate",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode omp147-read-summary-gate",
+]
+
+[tasks.bench-omp147-read-summary-gate-bg]
+description = "Launch the OMP 14.7 read-summary comparison gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name omp147-read-summary-gate -- mise run bench-omp147-read-summary-gate"
+
+[tasks.bench-mlx-overnight-production-stack]
+description = "Run the Qwen production-candidate overnight stack across vllm-mlx, llama.cpp, oMLX, and SwiftLM"
+depends = ["sync", "install-llama-cpp"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-27B-4bit",
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/hf download unsloth/Qwen3.6-35B-A3B-GGUF Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf --local-dir .cache/gguf/qwen3.6-35b-a3b-ud-q4-k-xl",
+  "${BENCH_VENV}/bin/python -m benchmarks.omlx_setup --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-overnight-production-stack",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-overnight-production-stack",
+]
+
+[tasks.bench-mlx-overnight-production-stack-bg]
+description = "Launch the Qwen production-candidate overnight stack detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name mlx-overnight-production-stack -- mise run bench-mlx-overnight-production-stack"
 
 [tasks.analyze-latest]
 description = "Build an LLM-ready analysis bundle for the newest experiment run"
@@ -216,6 +324,42 @@ run = "${BENCH_VENV}/bin/python -m benchmarks.analysis --report-root reports/ben
 [tasks.bench-status]
 description = "Show compact status for the newest experiment run"
 run = "${BENCH_VENV}/bin/python -m benchmarks.status --report-root reports/benchmarks --latest"
+
+[tasks.bench-db-latest]
+description = "Index the latest benchmark analytics run into SQLite"
+run = "${BENCH_VENV}/bin/python -m benchmarks.analytics_db --report-root reports/benchmarks"
+
+[tasks.bench-db-refresh]
+description = "Index all benchmark analytics runs into SQLite"
+run = "${BENCH_VENV}/bin/python -m benchmarks.analytics_db --report-root reports/benchmarks --all"
+
+[tasks.bench-web]
+description = "Serve the benchmark SQLite dashboard"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.dashboard --db reports/benchmarks/benchmarks.sqlite --report-root reports/benchmarks --refresh-on-start"
+
+[tasks.bench-web-bg]
+description = "Launch the benchmark SQLite dashboard detached from the terminal"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name bench-web -- mise run bench-web"
+
+[tasks.bench-web-tailnet]
+description = "Serve the benchmark SQLite dashboard on all interfaces for Tailscale access"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.dashboard --db reports/benchmarks/benchmarks.sqlite --report-root reports/benchmarks --refresh-on-start --host ${BENCH_WEB_HOST:-0.0.0.0} --port ${BENCH_WEB_PORT:-8765}"
+
+[tasks.bench-web-tailnet-bg]
+description = "Launch the Tailscale-accessible benchmark SQLite dashboard detached from the terminal"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name bench-web-tailnet -- mise run bench-web-tailnet"
+
+[tasks.bench-prune-dry-run]
+description = "Preview pruning old benchmark raw data and generated analysis outputs"
+run = "${BENCH_VENV}/bin/python -m benchmarks.report_prune --report-root reports/benchmarks --keep ${BENCH_KEEP_RUNS:-6}"
+
+[tasks.bench-prune]
+description = "Prune old benchmark raw data and generated analysis outputs"
+run = "${BENCH_VENV}/bin/python -m benchmarks.report_prune --report-root reports/benchmarks --keep ${BENCH_KEEP_RUNS:-6} --delete"
 
 [tasks.bench-kill]
 description = "Stop lingering benchmark engine and proxy processes on configured ports"

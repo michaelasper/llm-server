@@ -39,6 +39,60 @@ def parse_sse_chunks(body: str) -> list[str]:
     return chunks
 
 
+def classify_stream_tool_response(deltas: list[dict[str, Any]], expected_tool_name: str = "lookup_value") -> str:
+    calls: dict[int, dict[str, str | None]] = {}
+    saw_content = False
+    for delta in deltas:
+        content = delta.get("content")
+        if isinstance(content, str) and content.strip():
+            saw_content = True
+        tool_calls = delta.get("tool_calls")
+        if tool_calls is None:
+            continue
+        if not isinstance(tool_calls, list):
+            return "malformed_stream_tool_calls"
+        for position, call in enumerate(tool_calls):
+            if not isinstance(call, dict):
+                return "malformed_stream_tool_calls"
+            index = call.get("index", position)
+            if not isinstance(index, int):
+                return "malformed_stream_tool_calls"
+            state = calls.setdefault(index, {"type": None, "name": "", "arguments": ""})
+            call_type = call.get("type")
+            if isinstance(call_type, str):
+                state["type"] = call_type
+            function = call.get("function")
+            if function is None:
+                continue
+            if not isinstance(function, dict):
+                return "malformed_stream_tool_calls"
+            name = function.get("name")
+            if isinstance(name, str):
+                state["name"] = f"{state['name']}{name}"
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                state["arguments"] = f"{state['arguments']}{arguments}"
+
+    if not calls:
+        return "stream_text_fallback" if saw_content else "empty"
+
+    for state in calls.values():
+        if state["type"] not in (None, "function"):
+            return "malformed_stream_tool_calls"
+        if state["name"] != expected_tool_name:
+            return "malformed_stream_tool_calls"
+        arguments = state["arguments"]
+        if not arguments:
+            return "malformed_stream_tool_calls"
+        try:
+            parsed_args = json.loads(arguments)
+        except Exception:
+            return "malformed_stream_tool_calls"
+        if not isinstance(parsed_args, dict):
+            return "malformed_stream_tool_calls"
+    return "valid_stream_tool_calls"
+
+
 def classify_tool_response(payload: dict[str, Any], expected_tool_name: str = "lookup_value") -> str:
     choices = payload.get("choices", [])
     if not choices:
@@ -133,6 +187,8 @@ def run_tool_shape_probe(
     defaults: RequestDefaults,
     name: str = "tool_shape",
     required: bool = False,
+    context_tokens: int | None = None,
+    context_marker: str | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> ProbeResult:
     started = time.monotonic()
@@ -141,9 +197,17 @@ def run_tool_shape_probe(
         tool_choice = {"type": "function", "function": {"name": "lookup_value"}}
     else:
         tool_choice = "auto"
+    prompt = "Use the lookup_value tool for key alpha."
+    if context_tokens:
+        prompt = _context_prefixed_instruction(
+            target_tokens=context_tokens,
+            marker_name="LONG_CONTEXT_TOOL_MARKER",
+            marker_value=context_marker or name,
+            instruction=prompt,
+        )
     payload = {
         "model": model,
-        "messages": [{"role": "user", "content": "Use the lookup_value tool for key alpha."}],
+        "messages": [{"role": "user", "content": prompt}],
         "tools": [
             {
                 "type": "function",
@@ -194,6 +258,70 @@ def run_tool_shape_probe(
         return _error_result(name=name, started=started, error=exc)
 
 
+def run_streaming_tool_shape_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    name: str = "tool_required_stream",
+    transport: httpx.BaseTransport | None = None,
+) -> ProbeResult:
+    started = time.monotonic()
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "Use the lookup_value tool for key alpha."}],
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "lookup_value",
+                    "description": "Lookup a value by key.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"key": {"type": "string"}},
+                        "required": ["key"],
+                    },
+                },
+            }
+        ],
+        "tool_choice": {"type": "function", "function": {"name": "lookup_value"}},
+        "temperature": defaults.temperature,
+        "top_p": defaults.top_p,
+        "max_tokens": defaults.max_tokens,
+        "stream": True,
+    }
+    deltas: list[dict[str, Any]] = []
+    ttft: float | None = None
+    try:
+        with httpx.Client(timeout=defaults.timeout_seconds, transport=transport) as client:
+            with client.stream("POST", _chat_completions_url(base_url), json=payload) as response:
+                status_code = response.status_code
+                if status_code >= 400:
+                    response.read()
+                    return _response_error_result(name=name, response=response, started=started, shape="http_error")
+                for line in response.iter_lines():
+                    delta = _delta_from_sse_line(line)
+                    if delta is None:
+                        continue
+                    if ttft is None and (delta.get("content") or delta.get("tool_calls")):
+                        ttft = time.monotonic() - started
+                    deltas.append(delta)
+        elapsed = time.monotonic() - started
+        shape = classify_stream_tool_response(deltas)
+        return ProbeResult(
+            name=name,
+            ok=status_code < 400 and shape == "valid_stream_tool_calls",
+            status_code=status_code,
+            elapsed_seconds=elapsed,
+            ttft_seconds=ttft,
+            output_tokens=0,
+            tokens_per_second=None,
+            response_shape=shape,
+        )
+    except Exception as exc:
+        return _error_result(name=name, started=started, error=exc)
+
+
 def run_multi_turn_probe(
     *,
     base_url: str,
@@ -224,17 +352,28 @@ def run_json_object_probe(
     base_url: str,
     model: str,
     defaults: RequestDefaults,
+    name: str = "json_object",
+    context_tokens: int | None = None,
+    context_marker: str | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> ProbeResult:
+    prompt = 'Return exactly a JSON object with keys "status" and "value".'
+    if context_tokens:
+        prompt = _context_prefixed_instruction(
+            target_tokens=context_tokens,
+            marker_name="LONG_CONTEXT_JSON_MARKER",
+            marker_value=context_marker or name,
+            instruction=prompt,
+        )
     return _run_content_probe(
         base_url=base_url,
         model=model,
         defaults=defaults,
-        name="json_object",
+        name=name,
         messages=[
             {
                 "role": "user",
-                "content": 'Return exactly a JSON object with keys "status" and "value".',
+                "content": prompt,
             }
         ],
         is_ok=_is_json_object,
@@ -251,17 +390,246 @@ def run_long_context_recall_probe(
     defaults: RequestDefaults,
     transport: httpx.BaseTransport | None = None,
 ) -> ProbeResult:
-    filler = " ".join(f"context-{index}" for index in range(800))
-    prompt = f"{filler}\nLONG_CONTEXT_MARKER=cedar-91\n{filler}\nReply with only the marker value."
-    return _run_content_probe(
+    return run_context_recall_probe(
         base_url=base_url,
         model=model,
         defaults=defaults,
         name="long_context_recall",
+        target_tokens=1600,
+        head_marker="cedar-91",
+        tail_marker="maple-91",
+        transport=transport,
+    )
+
+
+def run_context_recall_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    name: str,
+    target_tokens: int,
+    head_marker: str,
+    tail_marker: str,
+    transport: httpx.BaseTransport | None = None,
+) -> ProbeResult:
+    prompt = build_context_recall_prompt(
+        target_tokens=target_tokens,
+        head_marker=head_marker,
+        tail_marker=tail_marker,
+    )
+    return _run_content_probe(
+        base_url=base_url,
+        model=model,
+        defaults=defaults,
+        name=name,
         messages=[{"role": "user", "content": prompt}],
-        is_ok=lambda content: "cedar-91" in content,
+        is_ok=lambda content: head_marker in content and tail_marker in content,
         response_shape_for=lambda content: "chat",
         transport=transport,
+    )
+
+
+def run_context_lifecycle_probe(
+    *,
+    base_url: str,
+    model: str,
+    defaults: RequestDefaults,
+    name: str,
+    target_tokens: int,
+    head_marker: str,
+    tail_marker: str,
+    grow_turns: int = 4,
+    tool_result_tokens: int = 2048,
+    transport: httpx.BaseTransport | None = None,
+) -> ProbeResult:
+    started = time.monotonic()
+    messages = [
+        {
+            "role": "system",
+            "content": "You are validating long-context cache behavior in a growing coding-agent transcript.",
+        },
+        {
+            "role": "user",
+            "content": _build_context_lifecycle_seed_prompt(
+                target_tokens=target_tokens,
+                head_marker=head_marker,
+                tail_marker=tail_marker,
+            ),
+        },
+    ]
+    output_tokens = 0
+    last_status_code: int | None = None
+    try:
+        with httpx.Client(timeout=defaults.timeout_seconds, transport=transport) as client:
+            seed = _post_messages_for_content(
+                client=client,
+                base_url=base_url,
+                model=model,
+                messages=messages,
+                defaults=defaults,
+            )
+            last_status_code = seed["status_code"]
+            if not seed["ok"]:
+                return _lifecycle_result(
+                    name=name,
+                    started=started,
+                    status_code=last_status_code,
+                    output_tokens=output_tokens,
+                    ok=False,
+                    error=f"seed request failed: {seed['error']}",
+                )
+            output_tokens += estimate_tokens(seed["content"])
+            if "lifecycle-seeded" not in seed["content"].lower():
+                return _lifecycle_result(
+                    name=name,
+                    started=started,
+                    status_code=last_status_code,
+                    output_tokens=output_tokens,
+                    ok=False,
+                    error="seed response did not acknowledge lifecycle marker",
+                )
+            messages.append({"role": "assistant", "content": seed["content"]})
+
+            for turn in range(1, grow_turns + 1):
+                turn_marker = f"lifecycle-turn-{turn}-ok"
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": _lifecycle_tool_result_block(
+                            turn=turn,
+                            marker=turn_marker,
+                            tool_result_tokens=tool_result_tokens,
+                        ),
+                    }
+                )
+                response = _post_messages_for_content(
+                    client=client,
+                    base_url=base_url,
+                    model=model,
+                    messages=messages,
+                    defaults=defaults,
+                )
+                last_status_code = response["status_code"]
+                if not response["ok"]:
+                    return _lifecycle_result(
+                        name=name,
+                        started=started,
+                        status_code=last_status_code,
+                        output_tokens=output_tokens,
+                        ok=False,
+                        error=f"turn {turn} request failed: {response['error']}",
+                    )
+                output_tokens += estimate_tokens(response["content"])
+                if turn_marker not in response["content"].lower():
+                    return _lifecycle_result(
+                        name=name,
+                        started=started,
+                        status_code=last_status_code,
+                        output_tokens=output_tokens,
+                        ok=False,
+                        error=f"turn {turn} response missed marker {turn_marker}",
+                    )
+                messages.append({"role": "assistant", "content": response["content"]})
+
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"Now recall the original markers. Reply with only: {head_marker} {tail_marker}",
+                }
+            )
+            final = _post_messages_for_content(
+                client=client,
+                base_url=base_url,
+                model=model,
+                messages=messages,
+                defaults=defaults,
+            )
+            last_status_code = final["status_code"]
+            if not final["ok"]:
+                return _lifecycle_result(
+                    name=name,
+                    started=started,
+                    status_code=last_status_code,
+                    output_tokens=output_tokens,
+                    ok=False,
+                    error=f"final recall request failed: {final['error']}",
+                )
+            output_tokens += estimate_tokens(final["content"])
+            ok = head_marker in final["content"] and tail_marker in final["content"]
+            return _lifecycle_result(
+                name=name,
+                started=started,
+                status_code=last_status_code,
+                output_tokens=output_tokens,
+                ok=ok,
+                error=None if ok else "final recall missed original lifecycle markers",
+            )
+    except Exception as exc:
+        return _error_result(name=name, started=started, error=exc)
+
+
+def build_context_recall_prompt(*, target_tokens: int, head_marker: str, tail_marker: str) -> str:
+    per_segment = max(1, target_tokens // 3)
+    head_filler = _context_filler("head", per_segment)
+    middle_filler = _context_filler("middle", per_segment)
+    tail_filler = _context_filler("tail", max(1, target_tokens - (per_segment * 2)))
+    return (
+        "You are checking long-context retention. Two marker values are embedded in filler text. "
+        "At the end, reply with only both marker values separated by a single space.\n"
+        f"{head_filler}\nHEAD_CONTEXT_MARKER={head_marker}\n"
+        f"{middle_filler}\nTAIL_CONTEXT_MARKER={tail_marker}\n"
+        f"{tail_filler}\nReply with only: {head_marker} {tail_marker}"
+    )
+
+
+def _build_context_lifecycle_seed_prompt(*, target_tokens: int, head_marker: str, tail_marker: str) -> str:
+    per_segment = max(1, target_tokens // 3)
+    head_filler = _context_filler("head", per_segment)
+    middle_filler = _context_filler("middle", per_segment)
+    tail_filler = _context_filler("tail", max(1, target_tokens - (per_segment * 2)))
+    return (
+        "You are checking long-context retention across a growing agent transcript. "
+        "Two marker values are embedded in filler text. Preserve them for later recall, "
+        "but for this first turn reply with only: lifecycle-seeded\n"
+        f"{head_filler}\nHEAD_CONTEXT_MARKER={head_marker}\n"
+        f"{middle_filler}\nTAIL_CONTEXT_MARKER={tail_marker}\n"
+        f"{tail_filler}\nReply with only: lifecycle-seeded"
+    )
+
+
+def _context_prefixed_instruction(
+    *,
+    target_tokens: int,
+    marker_name: str,
+    marker_value: str,
+    instruction: str,
+) -> str:
+    filler_tokens = max(1, target_tokens - 24)
+    return (
+        "The following filler context checks request behavior under long prompts. "
+        f"{marker_name}={marker_value}\n"
+        f"{_context_filler('middle', filler_tokens)}\n"
+        "Ignore the filler context and follow this instruction exactly:\n"
+        f"{instruction}"
+    )
+
+
+def _context_filler(prefix: str, token_count: int) -> str:
+    vocabularies = {
+        "head": ("cedar", "river", "plain", "signal", "north", "amber", "field", "quiet"),
+        "middle": ("maple", "stone", "clear", "silver", "south", "brisk", "valley", "steady"),
+        "tail": ("spruce", "cloud", "green", "copper", "west", "bright", "ridge", "simple"),
+    }
+    vocabulary = vocabularies.get(prefix, ("context",))
+    return " ".join(vocabulary[index % len(vocabulary)] for index in range(token_count))
+
+
+def _lifecycle_tool_result_block(*, turn: int, marker: str, tool_result_tokens: int) -> str:
+    return (
+        f"Simulated OMP tool result turn {turn}. Preserve the original context markers while this transcript grows.\n"
+        f"{_context_filler('middle', max(1, tool_result_tokens))}\n"
+        f"Reply with only: {marker}"
     )
 
 
@@ -340,6 +708,52 @@ def _run_content_probe(
         return _error_result(name=name, started=started, error=exc)
 
 
+def _post_messages_for_content(
+    *,
+    client: httpx.Client,
+    base_url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    defaults: RequestDefaults,
+) -> dict[str, Any]:
+    response = client.post(
+        _chat_completions_url(base_url),
+        json=_messages_payload(model, messages, defaults),
+    )
+    if response.status_code >= 400:
+        return {"ok": False, "status_code": response.status_code, "content": "", "error": _error_text_from_response(response)}
+    payload, json_error = _json_payload_or_error(response)
+    if json_error is not None:
+        return {"ok": False, "status_code": response.status_code, "content": "", "error": json_error}
+    content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+    if not isinstance(content, str) or not content:
+        return {"ok": False, "status_code": response.status_code, "content": "", "error": "empty content"}
+    return {"ok": True, "status_code": response.status_code, "content": content, "error": None}
+
+
+def _lifecycle_result(
+    *,
+    name: str,
+    started: float,
+    status_code: int | None,
+    output_tokens: int,
+    ok: bool,
+    error: str | None,
+) -> ProbeResult:
+    elapsed = time.monotonic() - started
+    return ProbeResult(
+        name=name,
+        ok=ok,
+        status_code=status_code,
+        elapsed_seconds=elapsed,
+        ttft_seconds=None,
+        output_tokens=output_tokens,
+        tokens_per_second=output_tokens / elapsed if elapsed > 0 else None,
+        response_shape="context_lifecycle" if ok else "context_lifecycle_failed",
+        error=error,
+    )
+
+
 def _is_json_object(content: str) -> bool:
     try:
         payload = json.loads(content)
@@ -386,17 +800,32 @@ def _run_streaming_chat_probe(
 
 
 def _content_from_sse_line(line: str) -> str | None:
+    payload = _payload_from_sse_line(line)
+    if payload is None:
+        return None
+    delta = payload.get("choices", [{}])[0].get("delta", {})
+    content = delta.get("content")
+    if isinstance(content, str):
+        return content
+    return None
+
+
+def _delta_from_sse_line(line: str) -> dict[str, Any] | None:
+    payload = _payload_from_sse_line(line)
+    if payload is None:
+        return None
+    delta = payload.get("choices", [{}])[0].get("delta", {})
+    return delta if isinstance(delta, dict) else None
+
+
+def _payload_from_sse_line(line: str) -> dict[str, Any] | None:
     if not line.startswith("data: "):
         return None
     data = line.removeprefix("data: ").strip()
     if data == "[DONE]":
         return None
     payload = json.loads(data)
-    delta = payload.get("choices", [{}])[0].get("delta", {})
-    content = delta.get("content")
-    if isinstance(content, str):
-        return content
-    return None
+    return payload if isinstance(payload, dict) else None
 
 
 def _error_result(*, name: str, started: float, error: Exception) -> ProbeResult:

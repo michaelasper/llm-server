@@ -10,6 +10,7 @@ import pytest
 from benchmarks.processes import (
     ManagedProcess,
     find_free_port,
+    sample_process_resource_metrics,
     start_process,
     tail_text,
     wait_for_http,
@@ -25,6 +26,25 @@ def test_find_free_port_returns_bindable_port():
 def test_tail_text_limits_lines():
     text = "\n".join(f"line-{i}" for i in range(10))
     assert tail_text(text, 3) == "line-7\nline-8\nline-9"
+
+
+def test_sample_process_resource_metrics_includes_system_memory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    class FakeProcess:
+        pid = 12345
+
+    managed = ManagedProcess(
+        name="engine",
+        command=["engine"],
+        process=FakeProcess(),
+        log_path=tmp_path / "engine.log",
+    )
+    monkeypatch.setattr("benchmarks.processes._rss_kb_for_process", lambda process, pid: (1024, "process", None))
+    monkeypatch.setattr("benchmarks.processes._physical_memory_mb", lambda: 64_000.0)
+
+    metrics = sample_process_resource_metrics([managed], "api_probes")
+
+    assert metrics[0]["rss_mb"] == 1.0
+    assert metrics[0]["system_memory_mb"] == 64_000.0
 
 
 def test_managed_process_stops_running_process(tmp_path: Path):

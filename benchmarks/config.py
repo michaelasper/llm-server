@@ -21,19 +21,32 @@ class ModelConfig:
     mlx_ref: str | None
     context_window: int
     hf_ref: str | None = None
+    gguf_ref: str | None = None
+    gguf_file: str | None = None
+    gguf_local_dir: str | None = None
 
     def ref_for_kind(self, kind: str) -> str:
         if kind == "mlx" and self.mlx_ref:
             return self.mlx_ref
         if kind == "hf" and self.hf_ref:
             return self.hf_ref
+        if kind == "gguf" and self.gguf_ref:
+            return self.gguf_ref
         raise ValueError(f"Unsupported engine kind: {kind}")
+
+    def path_for_kind(self, kind: str) -> str:
+        if kind == "gguf" and self.gguf_file:
+            local_dir = self.gguf_local_dir or f".cache/gguf/{self.name}"
+            return str(Path(local_dir) / self.gguf_file)
+        return self.ref_for_kind(kind)
 
     def supports_kind(self, kind: str) -> bool:
         if kind == "mlx":
             return self.mlx_ref is not None
         if kind == "hf":
             return self.hf_ref is not None
+        if kind == "gguf":
+            return self.gguf_ref is not None and self.gguf_file is not None
         return False
 
 
@@ -47,8 +60,19 @@ class EngineConfig:
     args: tuple[str, ...]
     cwd: Path | None = None
     normalize_message_content: bool = False
+    normalize_system_messages: bool = False
+    served_model_template: str | None = None
 
     def served_model_name(self, model: ModelConfig, profile: str | None = None) -> str:
+        if self.served_model_template:
+            model_ref = model.ref_for_kind(self.kind)
+            return self.served_model_template.format(
+                engine=self.name,
+                model=model.name,
+                profile=profile or "",
+                model_ref=model_ref,
+                model_ref_basename=model_ref.rsplit("/", 1)[-1],
+            )
         name = f"{self.name}-{model.name}"
         if profile:
             return f"{name}-{profile}"
@@ -60,6 +84,7 @@ class EngineConfig:
             "host": host,
             "port": str(self.port),
             "model_ref": model.ref_for_kind(self.kind),
+            "model_path": model.path_for_kind(self.kind),
             "served_model": served_model_name,
             "context_window": str(model.context_window),
         }
@@ -155,6 +180,9 @@ def _load_models(items: list[dict[str, Any]]) -> tuple[ModelConfig, ...]:
             mlx_ref=_optional_string(item.get("mlx_ref")),
             context_window=int(item["context_window"]),
             hf_ref=_optional_string(item.get("hf_ref")),
+            gguf_ref=_optional_string(item.get("gguf_ref")),
+            gguf_file=_optional_string(item.get("gguf_file")),
+            gguf_local_dir=_optional_string(item.get("gguf_local_dir")),
         )
         for item in items
     )
@@ -177,6 +205,8 @@ def _load_engines(items: list[dict[str, Any]]) -> tuple[EngineConfig, ...]:
             args=tuple(str(arg) for arg in item["args"]),
             cwd=Path(item["cwd"]) if item.get("cwd") else None,
             normalize_message_content=bool(item.get("normalize_message_content", False)),
+            normalize_system_messages=bool(item.get("normalize_system_messages", False)),
+            served_model_template=_optional_string(item.get("served_model_template")),
         )
         for item in items
     )

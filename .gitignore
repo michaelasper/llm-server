@@ -44,6 +44,7 @@ models/
 
 # Agent-local planning notes
 docs/superpowers/
+research*.md
 
 # OS/editor noise
 .DS_Store

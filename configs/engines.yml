@@ -13,19 +13,21 @@ models:
     mlx_ref: mlx-community/Qwen3.5-9B-4bit
     context_window: 8192
 large_models:
-  - name: qwen3.6-27b-ud-q4-k-xl
-    mlx_ref: Brooooooklyn/Qwen3.6-27B-UD-Q4_K_XL-mlx
+  - name: qwen3.6-27b-mlx-4bit
+    mlx_ref: mlx-community/Qwen3.6-27B-4bit
     context_window: 32768
-  - name: qwen3.6-35b-a3b-ud-q4-k-xl
-    mlx_ref: Brooooooklyn/Qwen3.6-35B-A3B-UD-Q4_K_XL-mlx
+  - name: qwen3.6-35b-a3b-mlx-4bit
+    mlx_ref: mlx-community/Qwen3.6-35B-A3B-4bit
+    gguf_ref: unsloth/Qwen3.6-35B-A3B-GGUF
+    gguf_file: Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+    gguf_local_dir: .cache/gguf/qwen3.6-35b-a3b-ud-q4-k-xl
     context_window: 32768
   - name: gemma-4-31b-it-q4-k-m
     mlx_ref: mlx-community/gemma-4-31b-it-4bit
     context_window: 32768
-experiment_models:
-  - name: qwen3-0.6b
-    hf_ref: Qwen/Qwen3-0.6B
-    context_window: 4096
+  - name: gemma-4-31b-it-bf16
+    mlx_ref: mlx-community/gemma-4-31B-it-bf16
+    context_window: 32768
 engines:
   - name: vllm-mlx
     kind: mlx
@@ -49,6 +51,8 @@ engines:
     port: 8012
     proxy_port: 8112
     executable: .venvs/rapid-mlx/bin/rapid-mlx
+    normalize_message_content: true
+    normalize_system_messages: true
     args:
       - serve
       - "{model_ref}"
@@ -85,19 +89,58 @@ experiment_engines:
       - "0"
       - --top-p
       - "1"
-  - name: pmetal
-    kind: hf
-    port: 8015
-    proxy_port: 8115
-    executable: .cache/pmetal/bin/pmetal
-    normalize_message_content: true
+  - name: omlx
+    kind: mlx
+    port: 8016
+    proxy_port: 8116
+    executable: .venvs/omlx/bin/omlx
+    served_model_template: "{model_ref_basename}"
     args:
       - serve
-      - --model
-      - "{model_ref}"
+      - --model-dir
+      - .cache/huggingface/hub
       - --host
       - "{host}"
       - --port
       - "{port}"
-      - --max-seq-len
+      - --base-path
+      - .cache/engines/omlx/default
+      - --max-process-memory
+      - "95%"
+      - --log-level
+      - info
+  - name: llama.cpp
+    kind: gguf
+    port: 8017
+    proxy_port: 8117
+    executable: .cache/llama.cpp/build/bin/llama-server
+    args:
+      - --model
+      - "{model_path}"
+      - --host
+      - "{host}"
+      - --port
+      - "{port}"
+      - --alias
+      - "{served_model}"
+      - --ctx-size
       - "{context_window}"
+      - --jinja
+      - --reasoning
+      - "off"
+      - --n-gpu-layers
+      - "999"
+      - --parallel
+      - "1"
+      - --cont-batching
+      - --flash-attn
+      - "on"
+      - --cache-type-k
+      - q8_0
+      - --cache-type-v
+      - q8_0
+      - --batch-size
+      - "4096"
+      - --ubatch-size
+      - "1024"
+      - --metrics

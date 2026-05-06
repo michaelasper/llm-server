@@ -63,6 +63,26 @@ def test_read_json_value_fixture_and_validator(tmp_path: Path):
     assert result["ok"] is True
 
 
+def test_read_code_value_fixture_and_validator(tmp_path: Path):
+    workspace = create_task_workspace("read_code_value", tmp_path)
+
+    assert "FEATURE_GATE_TOKEN" in (workspace / "src" / "config.py").read_text()
+    result = validate_task("read_code_value", workspace, "cobalt-29")
+
+    assert result["ok"] is True
+
+
+def test_read_code_body_value_prompt_mentions_raw_selector(tmp_path: Path):
+    workspace = create_task_workspace("read_code_body_value", tmp_path)
+    prompt = prompt_for_task("read_code_body_value")
+
+    assert "pipeline.py:raw" in prompt
+    assert "build_pipeline_marker" in (workspace / "src" / "pipeline.py").read_text()
+    result = validate_task("read_code_body_value", workspace, "aurora-91")
+
+    assert result["ok"] is True
+
+
 def test_grep_multi_symbol_fixture_and_validator(tmp_path: Path):
     workspace = create_task_workspace("grep_multi_symbol", tmp_path)
     result = validate_task("grep_multi_symbol", workspace, "src/services/target_service.py")
@@ -71,8 +91,27 @@ def test_grep_multi_symbol_fixture_and_validator(tmp_path: Path):
 
 def test_bash_filter_count_fixture_and_validator(tmp_path: Path):
     workspace = create_task_workspace("bash_filter_count", tmp_path)
-    result = validate_task("bash_filter_count", workspace, "3")
+    result = validate_task("bash_filter_count", workspace, "3", parsed={"tool_names": ["bash"]})
     assert result["ok"] is True
+
+
+def test_bash_fact_is_semantic_sum_without_required_shell_tool(tmp_path: Path):
+    workspace = create_task_workspace("bash_fact", tmp_path)
+    result = validate_task("bash_fact", workspace, "18", parsed={"tool_names": ["read"]})
+    assert result["ok"] is True
+    assert "missing_required_tools" not in result
+
+
+def test_bash_sum_required_requires_bash_tool(tmp_path: Path):
+    workspace = create_task_workspace("bash_sum_required", tmp_path)
+
+    missing = validate_task("bash_sum_required", workspace, "18", parsed={"tool_names": ["read"]})
+    present = validate_task("bash_sum_required", workspace, "18", parsed={"tool_names": ["bash"]})
+
+    assert missing["ok"] is False
+    assert missing["missing_required_tools"] == ["bash"]
+    assert missing["failure_kind"] == "missing_required_tool"
+    assert present["ok"] is True
 
 
 def test_bash_filter_count_prompt_uses_allowed_shell_counting_command():
@@ -86,6 +125,13 @@ def test_bash_filter_count_prompt_uses_allowed_shell_counting_command():
 def test_edit_file_validator_detects_fixed_typo(tmp_path: Path):
     workspace = create_task_workspace("edit_file", tmp_path)
     (workspace / "note.txt").write_text("The benchmark is reliable.\n")
+    result = validate_task("edit_file", workspace, "Fixed.")
+    assert result["ok"] is True
+
+
+def test_edit_file_validator_accepts_fixed_typo_without_trailing_newline(tmp_path: Path):
+    workspace = create_task_workspace("edit_file", tmp_path)
+    (workspace / "note.txt").write_text("The benchmark is reliable.")
     result = validate_task("edit_file", workspace, "Fixed.")
     assert result["ok"] is True
 
@@ -105,6 +151,31 @@ def test_edit_json_validator_rejects_invalid_json(tmp_path: Path):
     assert "error" in result
 
 
+def test_edit_code_constant_validator_accepts_single_constant_update(tmp_path: Path):
+    workspace = create_task_workspace("edit_code_constant", tmp_path)
+    (workspace / "app" / "limits.py").write_text(
+        "REQUEST_TIMEOUT_SECONDS = 90\n"
+        "MAX_RETRIES = 3\n"
+    )
+
+    result = validate_task("edit_code_constant", workspace, "Updated timeout.")
+
+    assert result["ok"] is True
+
+
+def test_edit_code_constant_validator_rejects_other_semantic_change(tmp_path: Path):
+    workspace = create_task_workspace("edit_code_constant", tmp_path)
+    (workspace / "app" / "limits.py").write_text(
+        "REQUEST_TIMEOUT_SECONDS = 90\n"
+        "MAX_RETRIES = 4\n"
+    )
+
+    result = validate_task("edit_code_constant", workspace, "Updated timeout.")
+
+    assert result["ok"] is False
+    assert result["constants"]["MAX_RETRIES"] == 4
+
+
 def test_run_passing_test_validator_requires_tests_remain_unchanged(tmp_path: Path):
     workspace = create_task_workspace("run_passing_test", tmp_path)
     result = validate_task("run_passing_test", workspace, "pytest passed")
@@ -121,6 +192,43 @@ def test_fix_test_minimal_validator_accepts_calculator_fix(tmp_path: Path):
     (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
     result = validate_task("fix_test_minimal", workspace, "pytest passed")
     assert result["ok"] is True
+
+
+def test_deep_config_repair_validator_accepts_retry_policy_fix(tmp_path: Path):
+    workspace = create_task_workspace("deep_config_repair_96k", tmp_path)
+    (workspace / "app" / "settings.py").write_text(
+        'ENVIRONMENT = "production"\n'
+        "RETRY_LIMIT = 5\n"
+        "BACKOFF_SECONDS = 2\n"
+    )
+
+    result = validate_task("deep_config_repair_96k", workspace, "pytest passed", parsed={"tool_names": ["bash"]})
+
+    assert result["ok"] is True
+    assert result["retry_limit_static_ok"] is True
+
+
+def test_repo_config_repair_fixture_keeps_policy_in_workspace_files(tmp_path: Path):
+    workspace = create_task_workspace("repo_config_repair", tmp_path)
+    (workspace / "app" / "settings.py").write_text(
+        'ENVIRONMENT = "production"\n'
+        "RETRY_LIMIT = 5\n"
+        "BACKOFF_SECONDS = 2\n"
+    )
+
+    result = validate_task("repo_config_repair", workspace, "pytest passed", parsed={"tool_names": ["read", "bash"]})
+
+    assert "RETRY_LIMIT must be exactly 5" in (workspace / "docs" / "ops" / "production.md").read_text()
+    assert (workspace / "docs" / "archive" / "legacy_retry.md").is_file()
+    assert result["ok"] is True
+
+
+def test_deep_config_repair_prompt_carries_late_policy():
+    prompt = prompt_for_task("deep_config_repair_96k")
+
+    assert "DECISIVE_PRODUCTION_POLICY" in prompt
+    assert "RETRY_LIMIT must be exactly 5" in prompt
+    assert len(prompt.split()) > 90_000
 
 
 def test_snake_validator_requires_files(tmp_path: Path):

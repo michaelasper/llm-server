@@ -7,7 +7,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 import httpx
 
@@ -223,3 +223,93 @@ def wait_for_http(
         "response_body": last_response_body,
         "stopped": False,
     }
+
+
+def sample_process_resource_metrics(processes: list[ManagedProcess], phase: str) -> list[dict[str, Any]]:
+    return [_sample_process_resource_metric(process, phase) for process in processes]
+
+
+def _sample_process_resource_metric(process: ManagedProcess, phase: str) -> dict[str, Any]:
+    pid = getattr(process.process, "pid", None)
+    if not isinstance(pid, int):
+        return {
+            "phase": phase,
+            "process": process.name,
+            "ok": False,
+            "error": "process pid unavailable",
+        }
+
+    rss_kb, scope, error = _rss_kb_for_process(process, pid)
+    metric: dict[str, Any] = {
+        "phase": phase,
+        "process": process.name,
+        "pid": pid,
+        "ok": rss_kb is not None,
+    }
+    process_group_id = getattr(process, "process_group_id", None)
+    if process_group_id is not None:
+        metric["process_group_id"] = process_group_id
+    if scope:
+        metric["scope"] = scope
+    if rss_kb is not None:
+        rss_bytes = rss_kb * 1024
+        metric["rss_bytes"] = rss_bytes
+        metric["rss_mb"] = round(rss_bytes / 1024 / 1024, 3)
+    system_memory_mb = _physical_memory_mb()
+    if system_memory_mb is not None:
+        metric["system_memory_mb"] = system_memory_mb
+    if error:
+        metric["error"] = error
+    return metric
+
+
+def _rss_kb_for_process(process: ManagedProcess, pid: int) -> tuple[int | None, str | None, str | None]:
+    if os.name != "posix":
+        return None, None, "rss sampling requires a posix ps command"
+
+    process_group_id = getattr(process, "process_group_id", None)
+    if process_group_id is not None:
+        group_rss, group_error = _rss_kb_from_ps(["ps", "-o", "rss=", "-g", str(process_group_id)])
+        if group_rss is not None:
+            return group_rss, "process_group", None
+    else:
+        group_error = None
+
+    pid_rss, pid_error = _rss_kb_from_ps(["ps", "-o", "rss=", "-p", str(pid)])
+    if pid_rss is not None:
+        return pid_rss, "process", None
+    return None, None, pid_error or group_error or "rss unavailable"
+
+
+def _rss_kb_from_ps(command: list[str]) -> tuple[int | None, str | None]:
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=2)
+    except Exception as exc:
+        return None, repr(exc)
+    if completed.returncode != 0:
+        return None, completed.stderr.strip() or f"ps exited {completed.returncode}"
+    values = []
+    for line in completed.stdout.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            values.append(int(stripped))
+        except ValueError:
+            return None, f"invalid ps rss value: {stripped}"
+    if not values:
+        return None, "ps returned no rss rows"
+    return sum(values), None
+
+
+def _physical_memory_mb() -> float | None:
+    if not hasattr(os, "sysconf"):
+        return None
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(pages, int) or not isinstance(page_size, int) or pages <= 0 or page_size <= 0:
+        return None
+    return round((pages * page_size) / 1024 / 1024, 3)

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
+
+from benchmarks.task_quality import tool_efficiency_penalty
 
 import yaml
 
@@ -17,6 +19,9 @@ DEFAULT_BUCKET_WEIGHTS = {
     "speed": 0.25,
     "resource_behavior": 0.25,
 }
+RESOURCE_COMFORT_FRACTION = 0.35
+RESOURCE_PRESSURE_FRACTION = 0.75
+RESOURCE_FALLBACK_MEMORY_MB = 64_000.0
 
 
 @dataclass(frozen=True)
@@ -27,6 +32,12 @@ class ExperimentProfile:
     env_overrides: Mapping[str, str] = field(default_factory=dict)
     description: str = ""
     cache_namespace: str | None = None
+    model_filters: tuple[str, ...] = ()
+    context_window: int | None = None
+    extra_probes: tuple[str, ...] = ()
+    post_task_probes: tuple[str, ...] = ()
+    tasks: tuple[str, ...] = ()
+    omp_overrides: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -39,6 +50,14 @@ class ExperimentMode:
     tasks: tuple[str, ...]
     description: str = ""
     task_timeout_seconds: int = 1800
+    fail_fast_probes: tuple[str, ...] = ()
+    fail_fast_tasks: tuple[str, ...] = ()
+    request_timeout_seconds: int | None = None
+    post_task_probes: tuple[str, ...] = ()
+    bonus_tasks: tuple[str, ...] = ()
+    bonus_min_score: float | None = None
+    retry_attempts: int = 1
+    run_order: str = "engine_profile"
 
 
 @dataclass(frozen=True)
@@ -53,8 +72,17 @@ class ExperimentRun:
     cache_namespace: str
     probes: tuple[str, ...]
     tasks: tuple[str, ...]
+    post_task_probes: tuple[str, ...] = ()
     task_timeout_seconds: int = 1800
+    fail_fast_probes: tuple[str, ...] = ()
+    fail_fast_tasks: tuple[str, ...] = ()
+    request_timeout_seconds: int | None = None
+    context_window: int | None = None
     env_overrides: Mapping[str, str] = field(default_factory=dict)
+    omp_overrides: Mapping[str, Any] = field(default_factory=dict)
+    bonus_tasks: tuple[str, ...] = ()
+    bonus_min_score: float | None = None
+    retry_attempts: int = 1
 
     @property
     def name(self) -> str:
@@ -80,34 +108,57 @@ class ExperimentConfig:
             if (not mode.engines or pair.engine.name in mode.engines)
             and (not mode.model_filters or pair.model.name in mode.model_filters)
         ]
+        pair_profiles = (
+            (
+                (pair, self.profiles[profile_name])
+                for profile_name in mode.profiles
+                for pair in pairs
+            )
+            if mode.run_order == "profile"
+            else (
+                (pair, self.profiles[profile_name])
+                for pair in pairs
+                for profile_name in mode.profiles
+            )
+        )
         runs: list[ExperimentRun] = []
-        for pair in pairs:
-            for profile_name in mode.profiles:
-                profile = self.profiles[profile_name]
-                if profile.engine and profile.engine != pair.engine.name:
-                    continue
-                served_model = pair.engine.served_model_name(pair.model, profile=profile.name)
-                command = apply_command_overrides(
-                    pair.engine.command(host=benchmark.host, model=pair.model, served_model=served_model),
-                    profile.command_overrides,
+        for pair, profile in pair_profiles:
+            if profile.engine and profile.engine != pair.engine.name:
+                continue
+            if profile.model_filters and pair.model.name not in profile.model_filters:
+                continue
+            model = replace(pair.model, context_window=profile.context_window) if profile.context_window else pair.model
+            served_model = pair.engine.served_model_name(model, profile=profile.name)
+            command = apply_command_overrides(
+                pair.engine.command(host=benchmark.host, model=model, served_model=served_model),
+                profile.command_overrides,
+            )
+            runs.append(
+                ExperimentRun(
+                    mode=mode.name,
+                    profile=profile,
+                    pair=pair,
+                    engine=pair.engine,
+                    model=model,
+                    served_model=served_model,
+                    command=command,
+                    cache_namespace=profile.cache_namespace
+                    or f"{pair.engine.name}-{pair.model.name}-{profile.name}",
+                    probes=_dedupe_tuple((*mode.probes, *profile.extra_probes)),
+                    post_task_probes=_dedupe_tuple((*mode.post_task_probes, *profile.post_task_probes)),
+                    tasks=profile.tasks or mode.tasks,
+                    task_timeout_seconds=mode.task_timeout_seconds,
+                    fail_fast_probes=mode.fail_fast_probes,
+                    fail_fast_tasks=mode.fail_fast_tasks,
+                    request_timeout_seconds=mode.request_timeout_seconds,
+                    context_window=profile.context_window,
+                    env_overrides=profile.env_overrides,
+                    omp_overrides=profile.omp_overrides,
+                    bonus_tasks=mode.bonus_tasks,
+                    bonus_min_score=mode.bonus_min_score,
+                    retry_attempts=mode.retry_attempts,
                 )
-                runs.append(
-                    ExperimentRun(
-                        mode=mode.name,
-                        profile=profile,
-                        pair=pair,
-                        engine=pair.engine,
-                        model=pair.model,
-                        served_model=served_model,
-                        command=command,
-                        cache_namespace=profile.cache_namespace
-                        or f"{pair.engine.name}-{pair.model.name}-{profile.name}",
-                        probes=mode.probes,
-                        tasks=mode.tasks,
-                        task_timeout_seconds=mode.task_timeout_seconds,
-                        env_overrides=profile.env_overrides,
-                    )
-                )
+            )
         return runs
 
 
@@ -145,6 +196,12 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
             env_overrides=_string_mapping(item.get("env_overrides")),
             description=str(item.get("description", "")),
             cache_namespace=_optional_string(item.get("cache_namespace")),
+            model_filters=_string_tuple(item.get("model_filters")),
+            context_window=_optional_int(item.get("context_window")),
+            extra_probes=_string_tuple(item.get("extra_probes")),
+            post_task_probes=_string_tuple(item.get("post_task_probes")),
+            tasks=_string_tuple(item.get("tasks")),
+            omp_overrides=_omp_overrides(item.get("omp_overrides")),
         )
         for name, item in _require_mapping(data.get("profiles", {}), "profiles").items()
         if isinstance(item, dict)
@@ -159,6 +216,14 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
             tasks=_string_tuple(item.get("tasks")),
             description=str(item.get("description", "")),
             task_timeout_seconds=int(item.get("task_timeout_seconds", 1800)),
+            fail_fast_probes=_string_tuple(item.get("fail_fast_probes")),
+            fail_fast_tasks=_string_tuple(item.get("fail_fast_tasks")),
+            request_timeout_seconds=_optional_int(item.get("request_timeout_seconds")),
+            post_task_probes=_string_tuple(item.get("post_task_probes")),
+            bonus_tasks=_string_tuple(item.get("bonus_tasks")),
+            bonus_min_score=_optional_float(item.get("bonus_min_score")),
+            retry_attempts=max(1, int(item.get("retry_attempts", 1))),
+            run_order=_run_order(item.get("run_order")),
         )
         for name, item in _require_mapping(data.get("run_modes", {}), "run_modes").items()
         if isinstance(item, dict)
@@ -246,7 +311,13 @@ def _score_tool_behavior(result: Mapping[str, Any]) -> float:
     for item in _list(result.get("omp_results")):
         parsed = _dict(item.get("parsed"))
         validation = _dict(item.get("validation"))
-        values.append(bool(item.get("ok")) and bool(validation.get("ok")) and int(parsed.get("tool_execution_count", 0)) > 0)
+        tool_execution_count = parsed.get("tool_execution_count", 0)
+        values.append(
+            bool(item.get("ok"))
+            and bool(validation.get("ok"))
+            and int(tool_execution_count) > 0
+            and not tool_efficiency_penalty(item.get("task"), tool_execution_count)
+        )
     if not values:
         return 0.0
     return _mean_bool(values)
@@ -278,7 +349,31 @@ def _score_resource_behavior(result: Mapping[str, Any]) -> float | None:
     values = [bool(item.get("ok")) for item in metrics if "ok" in item]
     if not values:
         return None
-    return _mean_bool(values)
+    health_score = _mean_bool(values)
+    peak_rss_mb = max(
+        (float(item.get("rss_mb")) for item in metrics if isinstance(item.get("rss_mb"), (int, float))),
+        default=0.0,
+    )
+    if peak_rss_mb <= 0:
+        return health_score
+    memory_mb = max(
+        (float(item.get("system_memory_mb")) for item in metrics if isinstance(item.get("system_memory_mb"), (int, float))),
+        default=RESOURCE_FALLBACK_MEMORY_MB,
+    )
+    if memory_mb <= 0:
+        memory_mb = RESOURCE_FALLBACK_MEMORY_MB
+    return health_score * _rss_headroom_score(peak_rss_mb / memory_mb)
+
+
+def _rss_headroom_score(memory_fraction: float) -> float:
+    if memory_fraction <= RESOURCE_COMFORT_FRACTION:
+        return 1.0
+    if memory_fraction >= RESOURCE_PRESSURE_FRACTION:
+        return 0.0
+    remaining = (RESOURCE_PRESSURE_FRACTION - memory_fraction) / (
+        RESOURCE_PRESSURE_FRACTION - RESOURCE_COMFORT_FRACTION
+    )
+    return max(0.0, min(1.0, remaining * remaining))
 
 
 def _mean_bool(values: list[bool]) -> float:
@@ -311,9 +406,58 @@ def _string_mapping(value: Any) -> dict[str, str]:
 
 
 def _string_tuple(value: Any) -> tuple[str, ...]:
-    if not isinstance(value, list):
+    if not isinstance(value, (list, tuple)):
         return ()
     return tuple(str(item) for item in value)
+
+
+def _omp_overrides(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    result = dict(value)
+    if "tools" in result:
+        result["tools"] = _string_tuple(result["tools"])
+    if "task_tools" in result:
+        result["task_tools"] = (
+            {str(task_name): _string_tuple(tools) for task_name, tools in result["task_tools"].items()}
+            if isinstance(result["task_tools"], dict)
+            else {}
+        )
+    if "compat" in result and not isinstance(result["compat"], dict):
+        result["compat"] = {}
+    return result
+
+
+def _dedupe_tuple(values: tuple[str, ...]) -> tuple[str, ...]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return tuple(result)
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    return int(value)
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
+def _run_order(value: Any) -> str:
+    if value is None:
+        return "engine_profile"
+    result = str(value)
+    if result not in {"engine_profile", "profile"}:
+        raise ValueError(f"unsupported experiment run_order: {result}")
+    return result
 
 
 def _optional_string(value: Any) -> str | None:

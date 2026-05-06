@@ -68,6 +68,7 @@ def create_proxy_app(
     target_base_url: str,
     trace_path: Path,
     normalize_message_content: bool = False,
+    normalize_system_messages: bool = False,
 ) -> FastAPI:
     app = FastAPI()
 
@@ -76,8 +77,11 @@ def create_proxy_app(
         started = time.monotonic()
         body = await request.body()
         request_json = _decode_json_body(body)
+        if normalize_system_messages:
+            request_json = normalize_openai_system_messages(request_json)
         if normalize_message_content:
             request_json = normalize_openai_message_content(request_json)
+        if normalize_system_messages or normalize_message_content:
             if request_json is not None:
                 body = json.dumps(request_json).encode("utf-8")
         target_url = _join_target_url(target_base_url, path)
@@ -172,6 +176,29 @@ def normalize_openai_message_content(payload: dict[str, Any] | None) -> dict[str
     if not changed:
         return payload
     normalized["messages"] = normalized_messages
+    return normalized
+
+
+def normalize_openai_system_messages(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    if payload is None or not isinstance(payload.get("messages"), list):
+        return payload
+
+    system_messages = [
+        message for message in payload["messages"] if isinstance(message, dict) and message.get("role") == "system"
+    ]
+    if not system_messages:
+        return payload
+
+    non_system_messages = [
+        message for message in payload["messages"] if not (isinstance(message, dict) and message.get("role") == "system")
+    ]
+    system_content = "\n\n".join(
+        content for message in system_messages if (content := _message_content_to_string(message.get("content")))
+    )
+    merged_system = dict(system_messages[0])
+    merged_system["content"] = system_content
+    normalized = dict(payload)
+    normalized["messages"] = [merged_system, *non_system_messages]
     return normalized
 
 

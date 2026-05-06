@@ -118,6 +118,218 @@ run_modes:
       - run_passing_test
       - fix_test_minimal
       - fix_test
+  rapid-0610-cache-risk:
+    description: Rapid-MLX prefix-cache compatibility risk lane for quantized cache toggles.
+    task_timeout_seconds: 600
+    request_timeout_seconds: 900
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.5-9b
+    profiles:
+      - rapid-0610-kv4-shared-cache
+      - rapid-0610-turboquant-shared-cache
+      - rapid-0610-turboquant-paged-shared-cache
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_filter_count
+      - edit_json
+    probes:
+      - chat_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+  rapid-0610-cache-confirm:
+    description: Narrow Rapid-MLX cache confirm lane using the least-bad shared-cache profile.
+    task_timeout_seconds: 600
+    request_timeout_seconds: 900
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.5-9b
+    profiles:
+      - rapid-0610-turboquant-paged-shared-cache
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_filter_count
+      - edit_json
+    probes:
+      - chat_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+  rapid-latest-feature-gate:
+    description: Rapid-MLX latest-version feature gate for native streaming tool calls, post-tool-history parser stability, and prefix-cache restart cleanup.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1200
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.5-9b
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - rapid-latest-native-tools-9b-control
+      - rapid-latest-cache-seed-9b-kv4
+      - rapid-latest-cache-reload-9b-turbo-paged
+      - rapid-latest-qwen35-turbo-paged-ctx-32k
+    fail_fast_probes:
+      - tool_required
+      - tool_required_stream
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_filter_count
+      - edit_json
+    probes:
+      - chat_short
+      - chat_stream
+      - multi_turn
+      - tool_required
+      - tool_required_stream
+      - json_object
+    post_task_probes:
+      - tool_required_stream
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+  rapid-0615-cache-compat-gate:
+    description: Rapid-MLX 0.6.15 Qwen35 32K canary for KV/prefix-cache compatibility, stream interval fixes, and native tool stability.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1200
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - rapid-0615-qwen35-turbo-paged-32k-control
+      - rapid-0615-qwen35-kv4-shared-cache-32k
+      - rapid-0615-qwen35-turbo-paged-shared-cache-32k
+      - rapid-0615-qwen35-stream8-turbo-paged-32k
+    fail_fast_probes:
+      - tool_required
+      - tool_required_stream
+      - json_object
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_code_value
+      - read_code_body_value
+      - edit_code_constant
+      - bash_filter_count
+    probes:
+      - chat_short
+      - chat_stream
+      - multi_turn
+      - tool_required
+      - tool_required_stream
+      - json_object
+      - context_recall_32k
+    post_task_probes:
+      - tool_required_stream
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_code_value
+      - read_code_body_value
+      - edit_code_constant
+      - bash_filter_count
+      - repo_config_repair
+  rapid-0615-omp-compat-gate:
+    description: Single-profile Rapid-MLX 0.6.15 Qwen35 OMP message-shape compatibility check after proxy normalization.
+    task_timeout_seconds: 600
+    request_timeout_seconds: 1200
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - rapid-0615-qwen35-turbo-paged-shared-cache-32k
+    fail_fast_probes:
+      - tool_required
+      - tool_required_stream
+      - json_object
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_code_value
+    probes:
+      - chat_short
+      - chat_stream
+      - multi_turn
+      - tool_required
+      - tool_required_stream
+      - json_object
+      - context_recall_32k
+    post_task_probes:
+      - tool_required_stream
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_code_value
+      - read_code_body_value
+      - edit_code_constant
+  rapid-0615-context-gate:
+    description: Rapid-MLX 0.6.15 Qwen35 135K context gate for promoted KV4 cache versus TurboQuant paged-cache control.
+    task_timeout_seconds: 600
+    request_timeout_seconds: 2400
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - rapid-0615-qwen35-kv4-135k
+      - rapid-0615-qwen35-turbo-paged-135k-control
+      - rapid-0615-qwen35-kv4-pin-system-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_135k
+      - json_object_135k
+      - context_recall_135k
+    fail_fast_tasks:
+      - read_code_value
+      - bash_filter_count
+    probes:
+      - chat_short
+      - chat_stream
+      - tool_required
+      - json_object
+      - tool_required_135k
+      - json_object_135k
+      - context_recall_135k
+    post_task_probes:
+      - tool_required_stream
+      - tool_required
+      - json_object
+      - context_recall_135k
+    tasks:
+      - read_code_value
+      - read_code_body_value
+      - bash_filter_count
   vllm-mlx-smoke:
     description: vllm-mlx confirmed one-axis inference tuning profiles on the 4B smoke model.
     task_timeout_seconds: 240
@@ -185,19 +397,17 @@ run_modes:
       - edit_file
       - fix_test
   vllm-mlx-combo-smoke:
-    description: vllm-mlx combination profiles built from the strongest one-axis smoke results.
+    description: vllm-mlx promoted combination profiles that preserved edit precision on the 4B smoke model.
     task_timeout_seconds: 300
     engines:
       - vllm-mlx
     model_filters:
       - qwen3.5-4b
     profiles:
-      - vllm-mtp-stream-8
-      - vllm-mtp-qwen-tools
-      - vllm-stream-8-qwen-tools
       - vllm-ssd-cache-stream-8
+      - vllm-stream-8-qwen-tools
+      - vllm-mtp-stream-8
       - vllm-prefill-4096-stream-8
-      - vllm-chunked-prefill-2048-stream-8
     probes:
       - chat_short
       - chat_stream
@@ -217,6 +427,767 @@ run_modes:
       - edit_json
       - run_passing_test
       - fix_test_minimal
+  vllm-mlx-combo-9b-smoke:
+    description: vllm-mlx promoted combination profiles on the 9B model before overnight testing.
+    task_timeout_seconds: 420
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.5-9b
+    profiles:
+      - vllm-ssd-cache-stream-8
+      - vllm-stream-8-qwen-tools
+      - vllm-mtp-stream-8
+      - vllm-prefill-4096-stream-8
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+  vllm-mlx-9b-repair-smoke:
+    description: vllm-mlx narrow 9B repair pass comparing the promoted combo against simpler parent profiles.
+    task_timeout_seconds: 600
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.5-9b
+    profiles:
+      - vllm-prefill-4096-stream-8
+      - vllm-prefill-4096
+      - vllm-stream-interval-8
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - json_object
+    tasks:
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+      - fix_test
+  vllm-mlx-large-gate:
+    description: vllm-mlx first large-model gate on dense Qwen 27B before 31B/35B expansion.
+    task_timeout_seconds: 900
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    profiles:
+      - vllm-prefill-4096-stream-8
+      - vllm-prefill-4096
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - bash_filter_count
+      - edit_file
+      - fix_test_minimal
+  vllm-mlx-qwen27b-quant-gate:
+    description: Sanity-check the promoted mlx-community Qwen 27B 4-bit artifact using a 135K vllm-mlx gate.
+    task_timeout_seconds: 1200
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    profiles:
+      - vllm-qwen27-prefill-4096-stream-8-ctx-135k
+      - vllm-qwen27-omp-low-8192-unique-provider-ctx-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+  vllm-mlx-qwen35b-quant-gate:
+    description: Sanity-check the promoted mlx-community Qwen 35B A3B 4-bit artifact using a 135K vllm-mlx gate.
+    task_timeout_seconds: 1200
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-a3b-prefill-4096-stream-8-ctx-135k
+      - vllm-qwen35-a3b-omp-low-8192-unique-provider-ctx-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+  vllm-mlx-qwen35b-hparam-gate:
+    description: Hyperparameterize community Qwen 35B A3B without the stream interval 8 OMP confound.
+    task_timeout_seconds: 1200
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-a3b-prefill-4096-ctx-135k-control
+      - vllm-qwen35-a3b-prefill-2048-ctx-135k-control
+      - vllm-qwen35-a3b-prefill-4096-ctx-200k-control
+      - vllm-qwen35-a3b-omp-low-8192-unique-provider-ctx-200k
+      - vllm-qwen35-a3b-omp-low-8192-minimal-tools-ctx-200k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - edit_json
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - edit_json
+      - bash_sum_required
+      - fix_test_minimal
+  vllm-mlx-qwen35b-production-gate:
+    description: Heavy Qwen 35B A3B production-candidate gate for 135K defaults, 200K frontier, minimal OMP surface, and deep-context repair.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 2400
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-prod-135k-4096-repeat-a
+      - vllm-qwen35-prod-135k-4096-repeat-b
+      - vllm-qwen35-prod-135k-4096-minimal-surface
+      - vllm-qwen35-frontier-200k-4096-control
+      - vllm-qwen35-frontier-200k-4096-minimal-surface
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+  qwen35-llamacpp-compare:
+    description: Compare llama.cpp GGUF with Metal flash attention against the promoted vllm-mlx Qwen 35B A3B setup. Llama.cpp runs first so startup/config issues fail quickly.
+    task_timeout_seconds: 1200
+    request_timeout_seconds: 2400
+    run_order: profile
+    engines:
+      - llama.cpp
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - llama-qwen35-flash-q8kv-ctx-135k
+      - llama-qwen35-flash-q8kv-ctx-200k
+      - vllm-qwen35-llamacpp-compare-135k
+      - vllm-qwen35-llamacpp-compare-200k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+  qwen35-llamacpp-repair:
+    description: Llama.cpp-only Qwen 35B A3B repair lane for fast startup and OpenAI compatibility iteration.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    engines:
+      - llama.cpp
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - llama-qwen35-flash-q8kv-ctx-135k
+      - llama-qwen35-flash-q8kv-ctx-200k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+  qwen35-production-decision-gate:
+    description: Medium Qwen 35B A3B production decision gate comparing llama.cpp 135K/200K against vllm-mlx 135K/200K on matched OMP tasks.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - llama.cpp
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - llama-qwen35-decision-flash-q8kv-ctx-135k
+      - llama-qwen35-decision-flash-q8kv-ctx-200k
+      - vllm-qwen35-decision-135k
+      - vllm-qwen35-decision-200k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+  qwen35-head-to-head-gate:
+    description: Ongoing Qwen 35B A3B head-to-head between the clean llama.cpp 135K candidate and the vllm-mlx 200K frontier candidate.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - llama.cpp
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - llama-qwen35-h2h-flash-q8kv-ctx-135k
+      - vllm-qwen35-h2h-ctx-200k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+  vllm-mlx-tool-compliance-gate:
+    description: Narrow vllm-mlx Qwen 35B A3B required-tool compliance gate after the head-to-head bash_sum_required miss.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    run_order: profile
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-tool-135k-control
+      - vllm-qwen35-tool-200k-frontier
+      - vllm-qwen35-tool-200k-8192
+      - vllm-qwen35-tool-200k-advertise-135k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - bash_sum_required
+      - bash_filter_count
+      - grep_symbol
+      - edit_file
+      - edit_json
+      - fix_test_minimal
+  omp147-read-summary-gate:
+    description: Paired OMP 14.7 read-summary on/off gate across Qwen 35B A3B production contenders before the overnight stack.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 2400
+    run_order: profile
+    engines:
+      - vllm-mlx
+      - llama.cpp
+      - omlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-omp147-read-off-135k
+      - vllm-qwen35-omp147-read-on-135k
+      - vllm-qwen35-omp147-read-off-200k
+      - vllm-qwen35-omp147-read-on-200k
+      - llama-qwen35-omp147-read-off-135k
+      - llama-qwen35-omp147-read-on-135k
+      - omlx-qwen35-omp147-read-off-135k
+      - omlx-qwen35-omp147-read-on-135k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_code_value
+      - read_code_body_value
+      - edit_code_constant
+      - bash_filter_count
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_code_value
+      - read_code_body_value
+      - edit_code_constant
+      - grep_multi_symbol
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+      - repo_config_repair
+  vllm-mlx-qwen35-overclock-gate:
+    description: vllm-mlx Qwen 35B A3B server-scaling gate that tests whether memory/scheduler headroom lowers 200K recall latency without further damaging OMP tool behavior.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 2400
+    run_order: profile
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-overclock-control-200k
+      - vllm-qwen35-overclock-prefill-8192
+      - vllm-qwen35-overclock-prefill-16384
+      - vllm-qwen35-overclock-gpu98-prefill8192
+      - vllm-qwen35-overclock-cache50-prefill8192
+      - vllm-qwen35-overclock-paged-prefill8192
+      - vllm-qwen35-overclock-simple-prefill8192
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - context_recall_200k
+    fail_fast_tasks:
+      - bash_sum_required
+      - edit_json
+    probes:
+      - chat_short
+      - throughput_short
+      - tool_required
+      - json_object
+      - context_recall_200k
+    tasks:
+      - bash_sum_required
+      - bash_filter_count
+      - grep_symbol
+      - edit_json
+  qwen35-production-triad-gate:
+    description: Three-way Qwen 35B A3B production gate comparing llama.cpp 135K, vllm-mlx 200K, and Rapid-MLX 32K turbo+paged after the Rapid native-tool fix.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - llama.cpp
+      - vllm-mlx
+      - rapid-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - llama-qwen35-h2h-flash-q8kv-ctx-135k
+      - vllm-qwen35-h2h-ctx-200k
+      - rapid-qwen35-triad-turbo-paged-ctx-32k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+  vllm-mlx-qwen35-repair-loop-gate:
+    description: Focused vllm-mlx Qwen 35B A3B repair-loop gate for the repo_config_repair failure after Qwen tool/template updates.
+    task_timeout_seconds: 1200
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-decision-135k
+      - vllm-qwen35-h2h-ctx-200k
+      - vllm-qwen35-repair-200k-repo-first
+      - vllm-qwen35-repair-200k-advertise-135k
+      - vllm-qwen35-repair-200k-qwen3-coder-parser
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_json
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - edit_json
+      - fix_test
+      - repo_config_repair
+  mlx-overnight-breadth:
+    description: Six-to-seven hour breadth run across vllm-mlx Qwen27/Qwen35, SwiftLM b644 sanity lanes, oMLX cache candidates, repo-style repair, and conditional Snake bonus.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 2400
+    engines:
+      - vllm-mlx
+      - swiftlm
+      - omlx
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+      - gemma-4-31b-it-q4-k-m
+    profiles:
+      - vllm-qwen27-overnight-135k-4096-control
+      - vllm-qwen27-overnight-200k-4096-frontier
+      - vllm-qwen35-overnight-135k-4096-control
+      - vllm-qwen35-overnight-135k-4096-minimal-surface
+      - vllm-qwen35-overnight-200k-4096-frontier
+      - vllm-gemma4-prefill-4096-ctx-32k
+      - swiftlm-b644-qwen27-135k-gpu-auto
+      - swiftlm-b644-qwen35-a3b-135k-stream-experts-turbo-kv
+      - omlx-qwen35-overnight-135k-ssd-cache
+      - omlx-qwen35-overnight-200k-ssd-cache
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - multi_turn
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_multi_symbol
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+    bonus_tasks:
+      - snake_game
+    bonus_min_score: 0.9
+  mlx-data-stack:
+    description: Broad evidence-gathering stack from overnight and research findings, covering Qwen35/Qwen27, 135K/200K, oMLX cold/warm SSD cache, Gemma 32K, SwiftLM fallback, and Rapid confirm.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 2400
+    engines:
+      - vllm-mlx
+      - omlx
+      - swiftlm
+      - rapid-mlx
+    model_filters:
+      - qwen3.5-9b
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+      - gemma-4-31b-it-q4-k-m
+    profiles:
+      - vllm-qwen35-overnight-200k-4096-frontier
+      - vllm-qwen35-frontier-200k-4096-control
+      - vllm-qwen35-frontier-200k-4096-minimal-surface
+      - vllm-qwen35-prod-135k-4096-repeat-a
+      - vllm-qwen35-prod-135k-4096-minimal-surface
+      - vllm-qwen27-overnight-135k-4096-control
+      - vllm-qwen27-overnight-200k-4096-frontier
+      - omlx-qwen35-data-135k-ssd-cache-cold
+      - omlx-qwen35-data-135k-ssd-cache-warm
+      - omlx-qwen35-data-200k-ssd-cache-cold
+      - omlx-qwen35-data-200k-ssd-cache-warm
+      - omlx-gemma-ssd-cache-ctx-32k
+      - swiftlm-b644-qwen27-135k-gpu-auto
+      - rapid-0610-turboquant-paged-shared-cache
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_multi_symbol
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+    bonus_tasks:
+      - snake_game
+    bonus_min_score: 0.9
+  mlx-overnight-production-stack:
+    description: Long production-candidate stack across Qwen 35B A3B vllm-mlx, llama.cpp, oMLX SSD-cache repeats, SwiftLM b644, and one Qwen 27B control.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - vllm-mlx
+      - llama.cpp
+      - omlx
+      - swiftlm
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-overnight-135k-4096-control
+      - vllm-qwen35-overnight-135k-4096-minimal-surface
+      - vllm-qwen35-frontier-200k-4096-control
+      - vllm-qwen35-frontier-200k-4096-minimal-surface
+      - vllm-qwen35-omp147-read-off-200k
+      - vllm-qwen35-repair-200k-advertise-135k
+      - vllm-qwen27-overnight-135k-4096-control
+      - llama-qwen35-decision-flash-q8kv-ctx-135k
+      - llama-qwen35-decision-flash-q8kv-ctx-200k
+      - omlx-qwen35-data-135k-ssd-cache-cold
+      - omlx-qwen35-data-135k-ssd-cache-warm
+      - omlx-qwen35-data-200k-ssd-cache-cold
+      - omlx-qwen35-data-200k-ssd-cache-warm
+      - swiftlm-b644-qwen35-a3b-135k-stream-experts
+      - swiftlm-b644-qwen35-a3b-135k-stream-experts-turbo-kv
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_multi_symbol
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+    bonus_tasks:
+      - snake_game
+    bonus_min_score: 0.9
+  vllm-mlx-spec-risk:
+    description: vllm-mlx speculative prefill and decoding risk profiles on Qwen A3B 35B at 135K.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen-prefill-4096-ctx-135k
+      - vllm-qwen-prefill-4096-ctx-135k-mtp
+      - vllm-qwen-prefill-4096-ctx-135k-simple
+      - vllm-qwen-specprefill-4b-ctx-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_file
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_filter_count
+      - edit_file
+      - fix_test_minimal
   vllm-mlx-overnight:
     description: vllm-mlx confirmation profiles on 4B and 9B models, with full repair and long-context probes.
     task_timeout_seconds: 600
@@ -226,17 +1197,16 @@ run_modes:
       - qwen3.5-4b
       - qwen3.5-9b
     profiles:
+      - vllm-ssd-cache-stream-8
+      - vllm-stream-8-qwen-tools
+      - vllm-mtp-stream-8
+      - vllm-prefill-4096-stream-8
       - vllm-mtp
       - vllm-stream-interval-8
       - vllm-hermes-tools
       - vllm-ssd-cache
       - vllm-qwen-tools
       - vllm-prefill-4096
-      - vllm-chunked-prefill-2048
-      - vllm-kv-cache-4bit
-      - vllm-mtp-repeat
-      - vllm-stream-interval-8-repeat
-      - vllm-hermes-tools-repeat
     probes:
       - chat_short
       - chat_stream
@@ -282,13 +1252,447 @@ run_modes:
       - edit_file
       - run_passing_test
       - fix_test_minimal
+  swiftlm-9b-smoke:
+    description: SwiftLM promoted GPU-layer auto thinking smoke profile on the 9B model before larger overnight testing.
+    task_timeout_seconds: 600
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.5-9b
+    profiles:
+      - swiftlm-thinking-gpu-layers-auto
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - grep_symbol
+      - bash_fact
+      - edit_file
+      - run_passing_test
+      - fix_test_minimal
+  swiftlm-9b-tool-smoke:
+    description: SwiftLM 9B non-thinking tool-schema smoke profiles to isolate thinking-mode tool failures.
+    task_timeout_seconds: 300
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.5-9b
+    profiles:
+      - swiftlm-baseline
+      - swiftlm-gpu-layers-auto
+      - swiftlm-prefill-1024
+      - swiftlm-turbo-kv
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - bash_fact
+      - edit_file
+      - run_passing_test
+      - fix_test_minimal
+  swiftlm-large-gate:
+    description: SwiftLM provisional non-thinking large-model gate on dense Qwen 27B, pending the 9B tool-smoke winner.
+    task_timeout_seconds: 900
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    profiles:
+      - swiftlm-gpu-layers-auto
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
+      - bash_filter_count
+      - edit_file
+      - fix_test_minimal
+  swiftlm-b644-risk:
+    description: SwiftLM b644 Qwen template and restored turboKV/streamExperts sanity lane with fast fails.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    engines:
+      - swiftlm
+    model_filters:
+      - qwen3.5-9b
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - swiftlm-b644-qwen9b-template-gpu-auto
+      - swiftlm-b644-qwen9b-thinking-template-gpu-auto
+      - swiftlm-b644-qwen27-135k-gpu-auto
+      - swiftlm-b644-qwen35-a3b-135k-stream-experts
+      - swiftlm-b644-qwen35-a3b-135k-stream-experts-turbo-kv
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_json
+    probes:
+      - chat_short
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+  omlx-smoke:
+    description: oMLX first-pass cache smoke profiles on the 32K Qwen 27B model.
+    task_timeout_seconds: 360
+    engines:
+      - omlx
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    profiles:
+      - omlx-no-cache
+      - omlx-ssd-cache
+      - omlx-hot-cache-20gb
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_filter_count
+      - edit_file
+      - fix_test_minimal
+  omlx-large-gate:
+    description: oMLX promoted SSD-cache gate on the leading Qwen A3B large model, including a 200K candidate.
+    task_timeout_seconds: 360
+    request_timeout_seconds: 1800
+    engines:
+      - omlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - omlx-qwen-a3b-ssd-cache-ctx-135k
+      - omlx-qwen-a3b-ssd-cache-ctx-200k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_file
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_filter_count
+      - edit_file
+      - fix_test_minimal
+  omlx-cache-lifecycle-gate:
+    description: oMLX Qwen35 200K SSD-cache lifecycle stress with pre-task recall, OMP edits, and post-task growing-agent recall.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 2400
+    engines:
+      - omlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - omlx-qwen35-cache-lifecycle-200k-ssd-cache
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - context_recall_200k
+    fail_fast_tasks:
+      - read_value
+      - edit_json
+    probes:
+      - chat_short
+      - throughput_short
+      - tool_required
+      - multi_turn
+      - json_object
+      - context_recall_200k
+    tasks:
+      - read_value
+      - bash_filter_count
+      - edit_json
+      - repo_config_repair
+    post_task_probes:
+      - context_lifecycle_200k
+  mlx-long-agentic-gate:
+    description: Long 200K Qwen35 agentic workload gate across the strongest vllm-mlx, oMLX, and llama.cpp production contenders.
+    task_timeout_seconds: 3600
+    request_timeout_seconds: 3600
+    run_order: profile
+    engines:
+      - vllm-mlx
+      - omlx
+      - llama.cpp
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-long-agentic-200k-control
+      - vllm-qwen35-long-agentic-200k-read-summary
+      - omlx-qwen35-long-agentic-200k-ssd-cache
+      - llama-qwen35-long-agentic-200k-q8kv
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_200k
+    fail_fast_tasks:
+      - read_code_value
+      - read_code_body_value
+      - edit_code_constant
+      - repo_config_repair
+      - deep_config_repair_96k
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_200k
+    tasks:
+      - read_code_value
+      - read_code_body_value
+      - edit_code_constant
+      - grep_multi_symbol
+      - bash_filter_count
+      - repo_config_repair
+      - deep_config_repair_96k
+      - deep_config_repair_160k
+    post_task_probes:
+      - context_lifecycle_200k
+    bonus_tasks:
+      - snake_game
+    bonus_min_score: 0.9
+  mlx-gemma-revival-gate:
+    description: Fast-fail Gemma 31B revival gate across SwiftLM and oMLX using the strongest Qwen-derived settings.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    engines:
+      - swiftlm
+      - omlx
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    profiles:
+      - swiftlm-gemma-gpu-auto-ctx-32k
+      - swiftlm-gemma-gpu-auto-turbo-kv-ctx-135k
+      - swiftlm-gemma-gpu-auto-turbo-kv-ctx-200k-risk
+      - omlx-gemma-ssd-cache-ctx-32k
+      - omlx-gemma-ssd-cache-ctx-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+  vllm-gemma-risk-gate:
+    description: Separated vllm-mlx Gemma 31B risk gate after repeated long-context tool failures.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    profiles:
+      - vllm-gemma4-prefill-4096-ctx-32k
+      - vllm-gemma4-prefill-4096-ctx-135k
+      - vllm-gemma4-prefill-2048-ctx-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
+  gemma-fast-retry-gate:
+    description: Test whether fast Gemma 31B profiles can beat weaker first-try tool behavior with clean retry-to-valid OMP attempts.
+    task_timeout_seconds: 360
+    request_timeout_seconds: 900
+    retry_attempts: 3
+    engines:
+      - vllm-mlx
+      - swiftlm
+      - omlx
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-gemma4-retry-ctx-32k
+      - swiftlm-gemma-retry-ctx-32k
+      - omlx-gemma-retry-ssd-cache-ctx-32k
+      - vllm-qwen35-tool-200k-advertise-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_json_value
+    probes:
+      - chat_short
+      - throughput_short
+      - tool_required
+      - json_object
+    tasks:
+      - read_json_value
+      - grep_multi_symbol
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+  omlx-gemma-context-gate:
+    description: Isolate oMLX Gemma 31B Q4 task latency across broad tools, task-specific tools, warm SSD cache repeats, and larger context windows.
+    task_timeout_seconds: 360
+    request_timeout_seconds: 900
+    retry_attempts: 2
+    run_order: profile
+    engines:
+      - omlx
+      - vllm-mlx
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - omlx-gemma-retry-ssd-cache-ctx-32k
+      - omlx-gemma-minimal-tools-ctx-32k
+      - omlx-gemma-warm-repeat-a-ctx-32k
+      - omlx-gemma-warm-repeat-b-ctx-32k
+      - omlx-gemma-minimal-tools-ctx-64k
+      - omlx-gemma-minimal-tools-ctx-135k
+      - vllm-qwen35-tool-200k-advertise-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_135k
+      - json_object_135k
+      - context_recall_135k
+    fail_fast_tasks:
+      - read_json_value
+    probes:
+      - chat_short
+      - throughput_short
+      - tool_required
+      - json_object
+    tasks:
+      - read_json_value
+      - grep_multi_symbol
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+  gemma4-mtp-assistant-gate:
+    description: Fast-fail Gemma 4 31B BF16 MTP assistant gate across engines with an available MTP or draft-model hook.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+      - rapid-mlx
+      - swiftlm
+    model_filters:
+      - gemma-4-31b-it-bf16
+    profiles:
+      - vllm-gemma4-bf16-prefill-4096-ctx-32k-control
+      - vllm-gemma4-bf16-native-mtp-ctx-32k
+      - rapid-gemma4-bf16-native-mtp-ctx-32k
+      - swiftlm-gemma4-bf16-ctx-32k-control
+      - swiftlm-gemma4-bf16-assistant-draft-3-ctx-32k
+      - swiftlm-gemma4-bf16-assistant-draft-6-ctx-32k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+    probes:
+      - chat_short
+      - throughput_short
+      - tool_required
+      - json_object
+      - tool_required_32k
+      - json_object_32k
+      - context_recall_32k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
   swiftlm-longctx:
     description: SwiftLM large dense Qwen long-context and resource profiles.
     task_timeout_seconds: 600
     engines:
       - swiftlm
     model_filters:
-      - qwen3.6-27b-ud-q4-k-xl
+      - qwen3.6-27b-mlx-4bit
     profiles:
       - swiftlm-thinking-gpu-layers-auto-longctx
       - swiftlm-thinking-gpu-layers-auto-turbo-kv-longctx
@@ -310,7 +1714,7 @@ run_modes:
     engines:
       - swiftlm
     model_filters:
-      - qwen3.6-35b-a3b-ud-q4-k-xl
+      - qwen3.6-35b-a3b-mlx-4bit
     profiles:
       - swiftlm-thinking-stream-experts-topk-6
       - swiftlm-thinking-stream-experts-topk-4
@@ -367,8 +1771,8 @@ run_modes:
     engines:
       - swiftlm
     model_filters:
-      - qwen3.6-27b-ud-q4-k-xl
-      - qwen3.6-35b-a3b-ud-q4-k-xl
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
       - gemma-4-31b-it-q4-k-m
     profiles:
       - swiftlm-thinking-gpu-layers-auto
@@ -391,20 +1795,30 @@ run_modes:
       - run_passing_test
       - fix_test_minimal
       - fix_test
-  pmetal-smoke:
-    description: PMetal OpenAI-compatible serve smoke profiles on a small HF model.
-    task_timeout_seconds: 240
+  mlx-overnight-stack:
+    description: One-time large MLX overnight stack across vllm-mlx and SwiftLM with long-context gates.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 1800
     engines:
-      - pmetal
+      - vllm-mlx
+      - swiftlm
     model_filters:
-      - qwen3-0.6b
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+      - gemma-4-31b-it-q4-k-m
     profiles:
-      - pmetal-baseline
-      - pmetal-max-seq-8192
-      - pmetal-kv-q8
-      - pmetal-no-kv-quant
-      - pmetal-turboquant-q3_5
-      - pmetal-fp8
+      - vllm-qwen-prefill-4096-ctx-135k
+      - vllm-qwen-prefill-4096-ctx-200k
+      - vllm-gemma4-prefill-4096-ctx-135k
+      - swiftlm-qwen-gpu-auto-ctx-135k
+      - swiftlm-qwen-gpu-auto-turbo-kv-ctx-200k
+      - swiftlm-qwen-a3b-stream-experts-ctx-135k
+      - swiftlm-gemma-gpu-auto-turbo-kv-ctx-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
     probes:
       - chat_short
       - chat_stream
@@ -413,6 +1827,52 @@ run_modes:
       - tool_required
       - multi_turn
       - json_object
+      - context_recall_32k
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_filter_count
+      - grep_multi_symbol
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+      - fix_test
+  mlx-decision-stack:
+    description: One-shot decision stack across the viable MLX engines with full OMP task coverage and 135K/200K context gates.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+      - omlx
+      - swiftlm
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen-prefill-4096-ctx-135k
+      - vllm-qwen-prefill-4096-ctx-200k
+      - vllm-qwen-a3b-prefill-4096-ctx-200k
+      - vllm-qwen-prefill-4096-ctx-135k-mtp
+      - omlx-qwen-a3b-ssd-cache-ctx-135k
+      - omlx-qwen-a3b-ssd-cache-ctx-200k
+      - swiftlm-qwen-gpu-auto-ctx-135k
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_file
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - context_recall_32k
     tasks:
       - read_value
       - read_json_value
@@ -424,6 +1884,191 @@ run_modes:
       - edit_json
       - run_passing_test
       - fix_test_minimal
+      - fix_test
+  vllm-mlx-200k-repair:
+    description: Focused vllm-mlx repair pass for Qwen A3B 200K context tool behavior.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen-a3b-prefill-4096-ctx-200k
+      - vllm-qwen-a3b-prefill-4096-ctx-200k-reasoning
+      - vllm-qwen-a3b-prefill-4096-ctx-200k-stream-8
+      - vllm-qwen-a3b-prefill-4096-ctx-200k-tool-first
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_file
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+      - fix_test
+  vllm-mlx-200k-ordering-gate:
+    description: Focused vllm-mlx Qwen A3B gate that isolates whether 200K recall before OMP tool work damages tool behavior.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen-prefill-4096-ctx-135k
+      - vllm-qwen-a3b-prefill-4096-ctx-200k-tool-first
+      - vllm-qwen-a3b-prefill-4096-ctx-200k-tool-first-then-recall
+      - vllm-qwen-a3b-prefill-4096-ctx-200k-recall-first-tool-smoke
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_file
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+      - tool_shape
+      - tool_required
+      - multi_turn
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_value
+      - read_json_value
+      - grep_symbol
+      - grep_multi_symbol
+      - bash_fact
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+      - fix_test
+  vllm-mlx-omp-config-gate:
+    description: Focused vllm-mlx Qwen A3B gate that varies OMP prompt/provider configuration while keeping the server profile fixed at 200K.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-omp-baseline-low-4096-200k
+      - vllm-omp-minimal-thinking-4096-200k
+      - vllm-omp-no-thinking-4096-200k
+      - vllm-omp-low-2048-200k
+      - vllm-omp-low-8192-200k
+      - vllm-omp-low-4096-advertise-135k
+      - vllm-omp-low-4096-minimal-tools
+      - vllm-omp-low-4096-no-skills-rules
+      - vllm-omp-low-4096-unique-provider
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_json
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_135k
+      - json_object_135k
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_fact
+      - bash_sum_required
+      - bash_filter_count
+      - edit_file
+      - edit_json
+      - run_passing_test
+      - fix_test_minimal
+  vllm-mlx-omp-confirm-gate:
+    description: Narrow vllm-mlx Qwen A3B confirmation gate for low-thinking OMP 8192-token candidates with equal post-task 200K recall.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-omp-baseline-low-4096-200k
+      - vllm-omp-low-8192-200k-recall
+      - vllm-omp-low-8192-unique-provider
+      - vllm-omp-low-8192-minimal-tools
+      - vllm-omp-low-4096-unique-provider-recall
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_json
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_135k
+      - json_object_135k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+  vllm-mlx-omp-repeatability-gate:
+    description: Repeat baseline 4096-token OMP control against the 8192-token isolated-provider candidate with equal 200K recall.
+    task_timeout_seconds: 1800
+    request_timeout_seconds: 1800
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-omp-baseline-low-4096-200k-repeat-a
+      - vllm-omp-low-8192-unique-provider-repeat-a
+      - vllm-omp-baseline-low-4096-200k-repeat-b
+      - vllm-omp-low-8192-unique-provider-repeat-b
+    fail_fast_probes:
+      - tool_required
+      - json_object
+    fail_fast_tasks:
+      - read_value
+      - edit_json
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+      - tool_required_135k
+      - json_object_135k
+    tasks:
+      - read_value
+      - bash_sum_required
+      - edit_json
+      - fix_test_minimal
   large-smoke:
     description: Baseline-only sanity pass across requested large models and MLX engines.
     task_timeout_seconds: 600
@@ -432,8 +2077,8 @@ run_modes:
       - rapid-mlx
       - swiftlm
     model_filters:
-      - qwen3.6-27b-ud-q4-k-xl
-      - qwen3.6-35b-a3b-ud-q4-k-xl
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
       - gemma-4-31b-it-q4-k-m
     profiles:
       - vllm-baseline
@@ -454,8 +2099,8 @@ run_modes:
       - rapid-mlx
       - swiftlm
     model_filters:
-      - qwen3.6-27b-ud-q4-k-xl
-      - qwen3.6-35b-a3b-ud-q4-k-xl
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
       - gemma-4-31b-it-q4-k-m
     profiles:
       - vllm-baseline
@@ -581,6 +2226,258 @@ profiles:
     command_overrides:
       append_args:
         - --kv-cache-turboquant
+  rapid-0610-kv4-shared-cache:
+    engine: rapid-mlx
+    description: Seed the shared Rapid-MLX prefix cache with 4-bit QuantizedKVCache entries.
+    model_filters:
+      - qwen3.5-9b
+    cache_namespace: rapid-0610-shared-prefix-cache
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+      append_args:
+        - --kv-cache-quantization
+        - --kv-cache-quantization-bits
+        - "4"
+  rapid-0610-turboquant-shared-cache:
+    engine: rapid-mlx
+    description: Restart the same Rapid-MLX prefix cache under TurboQuant to verify incompatible quantized entries are skipped coherently.
+    model_filters:
+      - qwen3.5-9b
+    cache_namespace: rapid-0610-shared-prefix-cache
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+      append_args:
+        - --kv-cache-turboquant
+  rapid-0610-turboquant-paged-shared-cache:
+    engine: rapid-mlx
+    description: Combine TurboQuant with paged cache on the shared Rapid-MLX prefix cache after a quantization-mode switch.
+    model_filters:
+      - qwen3.5-9b
+    cache_namespace: rapid-0610-shared-prefix-cache
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+      append_args:
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-latest-native-tools-9b-control:
+    engine: rapid-mlx
+    description: Latest Rapid-MLX 9B control for native Hermes tool parsing and streamed required tool calls.
+    model_filters:
+      - qwen3.5-9b
+    command_overrides: {}
+  rapid-latest-cache-seed-9b-kv4:
+    engine: rapid-mlx
+    description: Seed a shared 9B prefix cache with 4-bit QuantizedKVCache entries before restart.
+    model_filters:
+      - qwen3.5-9b
+    cache_namespace: rapid-latest-9b-shared-prefix-cache
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --kv-cache-quantization-bits: "4"
+      append_args:
+        - --kv-cache-quantization
+  rapid-latest-cache-reload-9b-turbo-paged:
+    engine: rapid-mlx
+    description: Restart the shared 9B cache under TurboQuant plus paged cache and verify native tool calls still stream structurally.
+    model_filters:
+      - qwen3.5-9b
+    cache_namespace: rapid-latest-9b-shared-prefix-cache
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+      append_args:
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-latest-qwen35-turbo-paged-ctx-32k:
+    engine: rapid-mlx
+    description: Qwen 35B A3B latest Rapid-MLX canary for the native tool-format fix under the promoted cache stack.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 32768
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+      append_args:
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-0615-qwen35-turbo-paged-32k-control:
+    engine: rapid-mlx
+    description: Rapid-MLX 0.6.15 Qwen35 32K TurboQuant plus paged-cache control for direct tools and OMP repair tasks.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 32768
+    omp_overrides: &rapid_0615_qwen35_omp
+      thinking: low
+      provider_name: bench-rapid-mlx-0615-qwen35-turbo-paged
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: &rapid_0615_qwen35_turbo_paged_command
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+      append_args:
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-0615-qwen35-kv4-shared-cache-32k:
+    engine: rapid-mlx
+    description: Seed a shared Qwen35 32K cache with 4-bit QuantizedKVCache entries before the 0.6.15 quantized-cache reload check.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 32768
+    cache_namespace: rapid-0615-qwen35-shared-prefix-cache
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen35-kv4-seed
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+      append_args:
+        - --kv-cache-quantization
+  rapid-0615-qwen35-turbo-paged-shared-cache-32k:
+    engine: rapid-mlx
+    description: Reload the same shared Qwen35 cache under TurboQuant plus paged cache to exercise 0.6.15 post-dequantize cache-index compatibility.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 32768
+    cache_namespace: rapid-0615-qwen35-shared-prefix-cache
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen35-turbo-paged-reload
+    command_overrides: *rapid_0615_qwen35_turbo_paged_command
+  rapid-0615-qwen35-stream8-turbo-paged-32k:
+    engine: rapid-mlx
+    description: Rapid-MLX 0.6.15 stream-interval-8 canary with TurboQuant and paged cache for streamed tool-call/logprob regressions.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 32768
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen35-stream8
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "8"
+      append_args:
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-0615-qwen35-kv4-135k:
+    engine: rapid-mlx
+    description: Rapid-MLX 0.6.15 Qwen35 135K candidate using promoted 4-bit QuantizedKVCache.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen35-kv4-135k
+      provider_context_window: 135168
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "4096"
+        --cache-memory-percent: "0.45"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-0615-qwen35-turbo-paged-135k-control:
+    engine: rapid-mlx
+    description: Rapid-MLX 0.6.15 Qwen35 135K TurboQuant plus paged-cache control with a larger block budget.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen35-turbo-paged-135k
+      provider_context_window: 135168
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "4096"
+        --cache-memory-percent: "0.45"
+        --stream-interval: "1"
+        --gpu-memory-utilization: "0.95"
+        --max-cache-blocks: "4096"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-0615-qwen35-kv4-pin-system-135k:
+    engine: rapid-mlx
+    description: Rapid-MLX 0.6.15 Qwen35 135K KV4 candidate with pinned system prompt for OMP agent turns.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen35-kv4-pin-system-135k
+      provider_context_window: 135168
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "4096"
+        --cache-memory-percent: "0.45"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+        - --pin-system-prompt
+  rapid-qwen35-triad-turbo-paged-ctx-32k:
+    engine: rapid-mlx
+    description: Rapid-MLX Qwen 35B A3B production triad canary using the promoted TurboQuant plus paged-cache stack.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 32768
+    extra_probes:
+      - tool_required_stream
+    post_task_probes:
+      - tool_required_stream
+      - context_recall_32k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-rapid-mlx-qwen35-triad-32k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+      append_args:
+        - --kv-cache-turboquant
+        - --use-paged-cache
   paged-cache:
     engine: rapid-mlx
     description: Enable experimental paged KV cache.
@@ -783,6 +2680,1897 @@ profiles:
       upsert_args:
         --chunked-prefill-tokens: "2048"
         --stream-interval: "8"
+  vllm-qwen27-prefill-4096-stream-8-ctx-135k:
+    engine: vllm-mlx
+    description: Dense Qwen 27B community profile with 4096 prefill, stream interval 8, and a 135K KV cache.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    command_overrides: &vllm_qwen27_quant_135k_stream8_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "8"
+        --max-kv-size: "135168"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen27-omp-low-8192-unique-provider-ctx-135k:
+    engine: vllm-mlx
+    description: Dense Qwen 27B community profile using the promoted low-thinking 8192-token isolated OMP provider at 135K.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen27b-quant-gate
+      provider_max_tokens: 8192
+    command_overrides: *vllm_qwen27_quant_135k_stream8_command
+  vllm-qwen35-a3b-prefill-4096-stream-8-ctx-135k:
+    engine: vllm-mlx
+    description: Qwen 35B A3B community profile with 4096 prefill, stream interval 8, and a 135K KV cache.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    command_overrides: &vllm_qwen35_quant_135k_stream8_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "8"
+        --max-kv-size: "135168"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-a3b-omp-low-8192-unique-provider-ctx-135k:
+    engine: vllm-mlx
+    description: Qwen 35B A3B community profile using the promoted low-thinking 8192-token isolated OMP provider at 135K.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35b-quant-gate
+      provider_max_tokens: 8192
+    command_overrides: *vllm_qwen35_quant_135k_stream8_command
+  vllm-qwen35-a3b-prefill-4096-ctx-135k-control:
+    engine: vllm-mlx
+    description: Qwen 35B A3B community 135K control with 4096 prefill and stream interval 1.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    command_overrides: &vllm_qwen35_hparam_135k_4096_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "135168"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-a3b-prefill-2048-ctx-135k-control:
+    engine: vllm-mlx
+    description: Qwen 35B A3B community 135K control with smaller 2048 prefill chunks and stream interval 1.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "2048"
+        --stream-interval: "1"
+        --max-kv-size: "135168"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-a3b-prefill-4096-ctx-200k-control:
+    engine: vllm-mlx
+    description: Qwen 35B A3B community 200K control with 4096 prefill and stream interval 1.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    command_overrides: &vllm_qwen35_hparam_200k_4096_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-a3b-omp-low-8192-unique-provider-ctx-200k:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 200K OMP candidate with low thinking, 8192-token budget, and isolated provider state.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35b-hparam-8192
+      provider_max_tokens: 8192
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-a3b-omp-low-8192-minimal-tools-ctx-200k:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 200K OMP candidate with low thinking, 8192-token budget, and reduced OMP prompt/tool surface.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 8192
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-prod-135k-4096-repeat-a:
+    engine: vllm-mlx
+    description: First repeat of the Qwen 35B A3B 135K production default with repo-style repair, 4096 prefill, stream interval 1, and 4096 OMP budget.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    tasks: &qwen35_prod_135k_tasks
+      - read_value
+      - read_json_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-prod-135k-repeat-a
+      provider_max_tokens: 4096
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-prod-135k-4096-repeat-b:
+    engine: vllm-mlx
+    description: Second repeat of the Qwen 35B A3B 135K production default with isolated OMP provider state.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    tasks: *qwen35_prod_135k_tasks
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-prod-135k-repeat-b
+      provider_max_tokens: 4096
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-prod-135k-4096-minimal-surface:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 135K diagnostic that keeps 4096 OMP budget but reduces the OMP prompt/tool surface.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    tasks: *qwen35_prod_135k_tasks
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-prod-135k-minimal
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-frontier-200k-4096-control:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 200K frontier control with 4096 OMP budget and repo-style repair.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    tasks: &qwen35_frontier_200k_tasks
+      - read_value
+      - read_json_value
+      - bash_sum_required
+      - bash_filter_count
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-frontier-200k-control
+      provider_max_tokens: 4096
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-frontier-200k-4096-minimal-surface:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 200K diagnostic that tests the hparam winner's reduced OMP surface without the failed 8192 budget.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    tasks: *qwen35_frontier_200k_tasks
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-frontier-200k-minimal
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-llamacpp-compare-135k:
+    engine: vllm-mlx
+    description: vllm-mlx side of the Qwen 35B 135K llama.cpp comparison, using the promoted 4096-prefill stream-1 setup.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-llamacpp-compare-135k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-llamacpp-compare-200k:
+    engine: vllm-mlx
+    description: vllm-mlx side of the Qwen 35B 200K llama.cpp comparison, using the frontier 4096-prefill stream-1 setup.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-llamacpp-compare-200k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  llama-qwen35-flash-q8kv-ctx-135k:
+    engine: llama.cpp
+    description: llama.cpp GGUF Qwen 35B A3B profile with Metal flash attention, Q8 KV cache, and 135K context.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-llamacpp-qwen35-flash-q8kv-135k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  llama-qwen35-flash-q8kv-ctx-200k:
+    engine: llama.cpp
+    description: llama.cpp GGUF Qwen 35B A3B frontier profile with Metal flash attention, Q8 KV cache, and 200K context.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-llamacpp-qwen35-flash-q8kv-200k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  llama-qwen35-decision-flash-q8kv-ctx-135k:
+    engine: llama.cpp
+    description: llama.cpp Qwen 35B A3B production decision profile at 135K with Metal flash attention and Q8 KV cache.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-llamacpp-qwen35-decision-135k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  llama-qwen35-decision-flash-q8kv-ctx-200k:
+    engine: llama.cpp
+    description: llama.cpp Qwen 35B A3B production decision profile at 200K with Metal flash attention and Q8 KV cache.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-llamacpp-qwen35-decision-200k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  vllm-qwen35-decision-135k:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B production decision profile at 135K using the promoted 4096-prefill setup.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-decision-135k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-decision-200k:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B production decision profile at 200K using the frontier 4096-prefill setup.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-decision-200k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  llama-qwen35-h2h-flash-q8kv-ctx-135k:
+    engine: llama.cpp
+    description: llama.cpp head-to-head profile for the clean Qwen 35B A3B 135K production candidate.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-llamacpp-qwen35-h2h-135k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  vllm-qwen35-h2h-ctx-200k:
+    engine: vllm-mlx
+    description: vllm-mlx head-to-head profile for the Qwen 35B A3B 200K frontier candidate.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-h2h-200k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-tool-135k-control:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B 135K control for required-tool compliance without long-context recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-tool-135k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-tool-200k-frontier:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B exact 200K frontier profile for required-tool compliance without long-context recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-tool-200k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-tool-200k-8192:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B exact 200K profile using the OMP 8192-token budget winner for required-tool compliance.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-tool-200k-8192
+      provider_max_tokens: 8192
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-tool-200k-advertise-135k:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B 200K server that advertises 135K to OMP for required-tool compliance.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-tool-200k-advertise-135k
+      provider_context_window: 135168
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-overclock-control-200k:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B 200K overclock control using the most stable compliance OMP surface.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides: &vllm_qwen35_overclock_omp
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-overclock-control
+      provider_context_window: 135168
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: &vllm_qwen35_overclock_200k_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overclock-prefill-8192:
+    engine: vllm-mlx
+    description: Double prefill chunk size to test whether M3 Ultra memory headroom converts into lower 200K prefill latency.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *vllm_qwen35_overclock_omp
+      provider_name: bench-vllm-mlx-qwen35-overclock-prefill-8192
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "8192"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overclock-prefill-16384:
+    engine: vllm-mlx
+    description: Aggressive 16K prefill chunk size to find the point where larger chunks stop scaling or hurt reliability.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *vllm_qwen35_overclock_omp
+      provider_name: bench-vllm-mlx-qwen35-overclock-prefill-16384
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "16384"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overclock-gpu98-prefill8192:
+    engine: vllm-mlx
+    description: Raise Metal allocation limit to 98 percent with 8K prefill to test whether extra memory threshold headroom helps 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *vllm_qwen35_overclock_omp
+      provider_name: bench-vllm-mlx-qwen35-overclock-gpu98-prefill8192
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "8192"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.98"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overclock-cache50-prefill8192:
+    engine: vllm-mlx
+    description: Increase memory-aware prefix cache budget to 50 percent with 8K prefill for repeated long-agent context reuse.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *vllm_qwen35_overclock_omp
+      provider_name: bench-vllm-mlx-qwen35-overclock-cache50-prefill8192
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "8192"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+        --cache-memory-percent: "0.50"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overclock-paged-prefill8192:
+    engine: vllm-mlx
+    description: Combine 8K prefill with paged KV cache to see whether block scheduling improves 200K recall or only saves memory.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *vllm_qwen35_overclock_omp
+      provider_name: bench-vllm-mlx-qwen35-overclock-paged-prefill8192
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "8192"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+        --paged-cache-block-size: "128"
+        --max-cache-blocks: "4096"
+      append_args:
+        - --use-paged-cache
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overclock-simple-prefill8192:
+    engine: vllm-mlx
+    description: Remove continuous batching for single-agent latency while keeping 8K prefill and the stable OMP surface.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *vllm_qwen35_overclock_omp
+      provider_name: bench-vllm-mlx-qwen35-overclock-simple-prefill8192
+    command_overrides:
+      remove_args:
+        - --continuous-batching
+      upsert_args:
+        --prefill-step-size: "8192"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-repair-200k-repo-first:
+    engine: vllm-mlx
+    description: Run only repo_config_repair on the exact 200K frontier server/OMP surface to isolate the repair loop from earlier OMP task order.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    tasks:
+      - repo_config_repair
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-repair-200k-repo-first
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-repair-200k-advertise-135k:
+    engine: vllm-mlx
+    description: Keep the server at 200K but advertise 135K to OMP, testing whether smaller client-side context packing avoids the repo repair loop.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-repair-200k-advertise-135k
+      provider_context_window: 135168
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-omp147-read-summaries-200k:
+    engine: vllm-mlx
+    description: OMP 14.7 read-summary opt-in lane on the stable Qwen 35B A3B 200K server with 135K advertised context.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-omp147-read-summary
+      provider_context_window: 135168
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      settings:
+        read.summarize.enabled: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-omp147-read-off-135k:
+    engine: vllm-mlx
+    description: OMP 14.7 read-summary disabled control on the stable Qwen 35B A3B 135K vllm-mlx setup.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides: &omp147_read_off_omp
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-omp147-read-off-135k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      settings:
+        read.summarize.enabled: false
+      tools: &omp147_read_tools
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-omp147-read-on-135k:
+    engine: vllm-mlx
+    description: OMP 14.7 read-summary enabled comparison on the stable Qwen 35B A3B 135K vllm-mlx setup.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-vllm-mlx-qwen35-omp147-read-on-135k
+      settings:
+        read.summarize.enabled: true
+    command_overrides: *vllm_qwen35_hparam_135k_4096_command
+  vllm-qwen35-omp147-read-off-200k:
+    engine: vllm-mlx
+    description: OMP 14.7 read-summary disabled control on the Qwen 35B A3B 200K vllm-mlx frontier server with 135K advertised to OMP.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-vllm-mlx-qwen35-omp147-read-off-200k
+      provider_context_window: 135168
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-omp147-read-on-200k:
+    engine: vllm-mlx
+    description: OMP 14.7 read-summary enabled comparison on the Qwen 35B A3B 200K vllm-mlx frontier server with 135K advertised to OMP.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-vllm-mlx-qwen35-omp147-read-on-200k
+      provider_context_window: 135168
+      settings:
+        read.summarize.enabled: true
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  llama-qwen35-omp147-read-off-135k:
+    engine: llama.cpp
+    description: OMP 14.7 read-summary disabled control on the conservative Qwen 35B A3B llama.cpp 135K production lane.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-llamacpp-qwen35-omp147-read-off-135k
+  llama-qwen35-omp147-read-on-135k:
+    engine: llama.cpp
+    description: OMP 14.7 read-summary enabled comparison on the conservative Qwen 35B A3B llama.cpp 135K production lane.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-llamacpp-qwen35-omp147-read-on-135k
+      settings:
+        read.summarize.enabled: true
+  omlx-qwen35-omp147-read-off-135k:
+    engine: omlx
+    description: OMP 14.7 read-summary disabled control on oMLX Qwen 35B A3B 135K SSD-cache.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-omlx-qwen35-omp147-read-off-135k
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-omp147-read-off-135k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-omp147-read-off-135k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-qwen35-omp147-read-on-135k:
+    engine: omlx
+    description: OMP 14.7 read-summary enabled comparison on oMLX Qwen 35B A3B 135K SSD-cache.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-omlx-qwen35-omp147-read-on-135k
+      settings:
+        read.summarize.enabled: true
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-omp147-read-on-135k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-omp147-read-on-135k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  vllm-qwen35-repair-200k-qwen3-coder-parser:
+    engine: vllm-mlx
+    description: Test the Qwen3 XML/coder tool parser on the 200K repair lane after upstream tool-streaming parser fixes.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-repair-200k-qwen3-coder
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+        --tool-call-parser: qwen3_coder
+      append_args:
+        - --enable-auto-tool-choice
+  vllm-qwen27-overnight-135k-4096-control:
+    engine: vllm-mlx
+    description: Matched dense Qwen 27B 135K control for overnight comparison against Qwen 35B A3B.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen27-overnight-135k
+      provider_max_tokens: 4096
+    command_overrides: &vllm_qwen27_overnight_135k_4096_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "135168"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen27-overnight-200k-4096-frontier:
+    engine: vllm-mlx
+    description: Matched dense Qwen 27B 200K frontier profile to close the 27B-vs-35B evidence gap.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen27-overnight-200k
+      provider_max_tokens: 4096
+    command_overrides: &vllm_qwen27_overnight_200k_4096_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overnight-135k-4096-control:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 135K overnight control with full OMP surface and 4096 provider budget.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-overnight-135k
+      provider_max_tokens: 4096
+    command_overrides: &vllm_qwen35_overnight_135k_4096_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "135168"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen35-overnight-135k-4096-minimal-surface:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 135K overnight profile with reduced OMP prompt/tool surface and 4096 provider budget.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-overnight-135k-minimal
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen35_overnight_135k_4096_command
+  vllm-qwen35-overnight-200k-4096-frontier:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 200K overnight frontier profile with full OMP surface and 4096 provider budget.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-overnight-200k
+      provider_max_tokens: 4096
+    command_overrides: &vllm_qwen35_overnight_200k_4096_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  omlx-qwen35-overnight-135k-ssd-cache:
+    engine: omlx
+    description: oMLX Qwen 35B A3B 135K SSD-cache challenger with post-task recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-qwen35-overnight-135k
+      provider_max_tokens: 4096
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-overnight-135k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-overnight-135k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-qwen35-overnight-200k-ssd-cache:
+    engine: omlx
+    description: oMLX Qwen 35B A3B 200K SSD-cache frontier challenger with post-task recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-qwen35-overnight-200k
+      provider_max_tokens: 4096
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-overnight-200k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-overnight-200k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-qwen35-data-135k-ssd-cache-cold:
+    engine: omlx
+    description: oMLX Qwen 35B A3B 135K cold SSD-cache repeat for the data stack.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-qwen35-data-135k-cold
+      provider_max_tokens: 4096
+    command_overrides: &omlx_qwen35_data_135k_ssd_cache_command
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-data-135k-ssd-cache"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-data-135k-ssd-cache/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-qwen35-data-135k-ssd-cache-warm:
+    engine: omlx
+    description: oMLX Qwen 35B A3B 135K warm SSD-cache repeat using the same cache directory as the cold profile.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-qwen35-data-135k-warm
+      provider_max_tokens: 4096
+    command_overrides: *omlx_qwen35_data_135k_ssd_cache_command
+  omlx-qwen35-data-200k-ssd-cache-cold:
+    engine: omlx
+    description: oMLX Qwen 35B A3B 200K cold SSD-cache repeat for the data stack.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-qwen35-data-200k-cold
+      provider_max_tokens: 4096
+    command_overrides: &omlx_qwen35_data_200k_ssd_cache_command
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-data-200k-ssd-cache"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-data-200k-ssd-cache/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-qwen35-data-200k-ssd-cache-warm:
+    engine: omlx
+    description: oMLX Qwen 35B A3B 200K warm SSD-cache repeat using the same cache directory as the cold profile.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-qwen35-data-200k-warm
+      provider_max_tokens: 4096
+    command_overrides: *omlx_qwen35_data_200k_ssd_cache_command
+  omlx-qwen35-cache-lifecycle-200k-ssd-cache:
+    engine: omlx
+    description: oMLX Qwen 35B A3B 200K SSD-cache profile for growing-agent lifecycle stress.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-qwen35-cache-lifecycle-200k
+      provider_max_tokens: 4096
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-cache-lifecycle-200k-ssd-cache"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-cache-lifecycle-200k-ssd-cache/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  vllm-qwen35-long-agentic-200k-control:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B exact-200K control for deep OMP repair tasks and post-task lifecycle recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-vllm-mlx-qwen35-long-agentic-200k-control
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-long-agentic-200k-read-summary:
+    engine: vllm-mlx
+    description: vllm-mlx Qwen 35B A3B exact-200K profile with OMP 14.7 read summaries enabled for long repair workloads.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-vllm-mlx-qwen35-long-agentic-200k-read-summary
+      settings:
+        read.summarize.enabled: true
+    command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  omlx-qwen35-long-agentic-200k-ssd-cache:
+    engine: omlx
+    description: oMLX Qwen 35B A3B exact-200K SSD-cache profile with OMP read summaries for deep repair workloads.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-omlx-qwen35-long-agentic-200k
+      settings:
+        read.summarize.enabled: true
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen35-long-agentic-200k-ssd-cache"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen35-long-agentic-200k-ssd-cache/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  llama-qwen35-long-agentic-200k-q8kv:
+    engine: llama.cpp
+    description: llama.cpp Qwen 35B A3B exact-200K Metal flash-attention/Q8-KV baseline for deep OMP repair tasks.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      <<: *omp147_read_off_omp
+      provider_name: bench-llamacpp-qwen35-long-agentic-200k
+      settings:
+        read.summarize.enabled: true
+  vllm-qwen-prefill-4096-ctx-135k:
+    engine: vllm-mlx
+    description: Qwen large-model vllm-mlx profile with 4096 prefill and a 135K bounded KV cache.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "135168"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-prefill-4096-ctx-135k-mtp:
+    engine: vllm-mlx
+    description: Qwen A3B 135K vllm-mlx profile with native MTP enabled under continuous batching.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "135168"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+        --mtp-num-draft-tokens: "1"
+      append_args:
+        - --enable-mtp
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-prefill-4096-ctx-135k-simple:
+    engine: vllm-mlx
+    description: Qwen A3B 135K SimpleEngine control for SpecPrefill comparisons.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      remove_args:
+        - --continuous-batching
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "135168"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-specprefill-4b-ctx-135k:
+    engine: vllm-mlx
+    description: Qwen A3B 135K SimpleEngine profile using Qwen 4B as a conservative SpecPrefill draft scorer.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      remove_args:
+        - --continuous-batching
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "135168"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+        --specprefill-threshold: "8192"
+        --specprefill-keep-pct: "0.5"
+        --specprefill-draft-model: "mlx-community/Qwen3.5-4B-MLX-4bit"
+      append_args:
+        - --specprefill
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-prefill-4096-ctx-200k:
+    engine: vllm-mlx
+    description: Dense Qwen vllm-mlx profile that pushes the 200K target context.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-a3b-prefill-4096-ctx-200k:
+    engine: vllm-mlx
+    description: Qwen A3B vllm-mlx frontier profile that pushes the 200K target context.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-a3b-prefill-4096-ctx-200k-reasoning:
+    engine: vllm-mlx
+    description: Qwen A3B 200K profile with Qwen3 reasoning extraction to reduce visible thinking/tool drift.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+        - --reasoning-parser
+        - qwen3
+  vllm-qwen-a3b-prefill-4096-ctx-200k-stream-8:
+    engine: vllm-mlx
+    description: Qwen A3B 200K profile with stream interval 8 to test streaming overhead against tool stability.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+        --stream-interval: "8"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-a3b-prefill-4096-ctx-200k-tool-first:
+    engine: vllm-mlx
+    description: Qwen A3B 200K command profile without the 200K recall prefill before OMP tasks.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-a3b-prefill-4096-ctx-200k-tool-first-then-recall:
+    engine: vllm-mlx
+    description: Qwen A3B 200K profile that runs OMP tool work before the 200K recall probe.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+    post_task_probes:
+      - context_recall_200k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-qwen-a3b-prefill-4096-ctx-200k-recall-first-tool-smoke:
+    engine: vllm-mlx
+    description: Qwen A3B 200K profile that runs the 200K recall probe before a small tool-discipline task set.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    tasks:
+      - read_value
+      - read_json_value
+      - bash_fact
+      - edit_file
+      - fix_test_minimal
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-omp-baseline-low-4096-200k:
+    engine: vllm-mlx
+    description: Current OMP control against the promoted Qwen A3B 200K vllm-mlx server profile.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 4096
+    command_overrides: &vllm_omp_200k_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-omp-minimal-thinking-4096-200k:
+    engine: vllm-mlx
+    description: Use OMP minimal thinking to test whether lower reasoning verbosity improves tool discipline.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: minimal
+      provider_max_tokens: 4096
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-no-thinking-4096-200k:
+    engine: vllm-mlx
+    description: Omit the OMP thinking flag entirely to test the default OMP request envelope.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking:
+      provider_max_tokens: 4096
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-2048-200k:
+    engine: vllm-mlx
+    description: Reduce OMP provider maxTokens to test whether shorter completions reduce tool syntax drift.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 2048
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-8192-200k:
+    engine: vllm-mlx
+    description: Increase OMP provider maxTokens to test whether larger repairs need more completion budget.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 8192
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-8192-200k-recall:
+    engine: vllm-mlx
+    description: Repeat low-thinking 8192-token OMP provider budget with post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 8192
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-8192-unique-provider:
+    engine: vllm-mlx
+    description: Combine low-thinking 8192-token budget with an isolated OMP provider name and post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-omp-8192-unique-provider
+      provider_max_tokens: 8192
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-8192-minimal-tools:
+    engine: vllm-mlx
+    description: Combine low-thinking 8192-token budget with the minimal OMP tool set and post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 8192
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-baseline-low-4096-200k-repeat-a:
+    engine: vllm-mlx
+    description: First repeat of the current low-thinking 4096-token OMP baseline with post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 4096
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-8192-unique-provider-repeat-a:
+    engine: vllm-mlx
+    description: First repeat of the low-thinking 8192-token OMP candidate with an isolated provider and post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-omp-8192-unique-provider-repeat-a
+      provider_max_tokens: 8192
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-baseline-low-4096-200k-repeat-b:
+    engine: vllm-mlx
+    description: Second repeat of the current low-thinking 4096-token OMP baseline with post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 4096
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-8192-unique-provider-repeat-b:
+    engine: vllm-mlx
+    description: Second repeat of the low-thinking 8192-token OMP candidate with an isolated provider and post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-omp-8192-unique-provider-repeat-b
+      provider_max_tokens: 8192
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-4096-advertise-135k:
+    engine: vllm-mlx
+    description: Keep the server at 200K but advertise 135K to OMP to reduce prompt/session packing pressure.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_context_window: 135168
+      provider_max_tokens: 4096
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-4096-minimal-tools:
+    engine: vllm-mlx
+    description: Limit OMP to the core file/shell/edit/search tools needed by the benchmark.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 4096
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-4096-no-skills-rules:
+    engine: vllm-mlx
+    description: Disable OMP skills, rules, extensions, and title generation to reduce prompt overhead.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-4096-unique-provider:
+    engine: vllm-mlx
+    description: Use an isolated OMP provider name to detect provider/model cache leakage across benchmark profiles.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-omp-unique-provider
+      provider_max_tokens: 4096
+    command_overrides: *vllm_omp_200k_command
+  vllm-omp-low-4096-unique-provider-recall:
+    engine: vllm-mlx
+    description: Repeat the isolated OMP provider control with low-thinking 4096-token budget and post-task 200K recall.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-omp-4096-unique-provider
+      provider_max_tokens: 4096
+    command_overrides: *vllm_omp_200k_command
+  vllm-gemma4-prefill-4096-ctx-135k:
+    engine: vllm-mlx
+    description: Gemma 31B vllm-mlx profile with Gemma 4 tool parsing and 135K context.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "135168"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gemma4
+  vllm-gemma4-prefill-4096-ctx-32k:
+    engine: vllm-mlx
+    description: Gemma 31B vllm-mlx control with Gemma 4 tool parsing and a 32K KV cache.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "32768"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gemma4
+  vllm-gemma4-retry-ctx-32k:
+    engine: vllm-mlx
+    description: Gemma 31B vllm-mlx retry-efficiency profile with reduced OMP surface and a 32K KV cache.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-gemma4-retry-32k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "32768"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gemma4
+  vllm-gemma4-prefill-2048-ctx-135k:
+    engine: vllm-mlx
+    description: Gemma 31B vllm-mlx profile with smaller 2048 prefill chunks and 135K context.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "2048"
+        --max-kv-size: "135168"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gemma4
+  vllm-gemma4-prefill-4096-ctx-200k-risk:
+    engine: vllm-mlx
+    description: Gemma 31B vllm-mlx risk profile testing the 200K target context with Gemma 4 tool parsing.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "200000"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gemma4
+  vllm-gemma4-bf16-prefill-4096-ctx-32k-control:
+    engine: vllm-mlx
+    description: Gemma 4 31B BF16 vllm-mlx control for the assistant-drafter experiment.
+    model_filters:
+      - gemma-4-31b-it-bf16
+    context_window: 32768
+    command_overrides: &vllm_gemma4_bf16_32k_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "32768"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gemma4
+  vllm-gemma4-bf16-native-mtp-ctx-32k:
+    engine: vllm-mlx
+    description: Gemma 4 31B BF16 vllm-mlx native-MTP canary. This uses the server MTP hook, not the external assistant drafter.
+    model_filters:
+      - gemma-4-31b-it-bf16
+    context_window: 32768
+    command_overrides:
+      <<: *vllm_gemma4_bf16_32k_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "32768"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+        --mtp-num-draft-tokens: "3"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gemma4
+        - --enable-mtp
+  rapid-gemma4-bf16-native-mtp-ctx-32k:
+    engine: rapid-mlx
+    description: Gemma 4 31B BF16 Rapid-MLX native-MTP canary. Rapid exposes MTP for built-in heads but no external assistant-draft flag.
+    model_filters:
+      - gemma-4-31b-it-bf16
+    context_window: 32768
+    command_overrides:
+      upsert_args:
+        --tool-call-parser: "gemma4"
+        --prefill-step-size: "4096"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+        --mtp-num-draft-tokens: "3"
+      append_args:
+        - --enable-mtp
+  swiftlm-gemma4-bf16-ctx-32k-control:
+    engine: swiftlm
+    description: Gemma 4 31B BF16 SwiftLM control without speculative decoding.
+    model_filters:
+      - gemma-4-31b-it-bf16
+    context_window: 32768
+    command_overrides: &swiftlm_gemma4_bf16_32k_command
+      upsert_args:
+        --ctx-size: "32768"
+        --prefill-size: "1024"
+        --gpu-layers: "auto"
+  swiftlm-gemma4-bf16-assistant-draft-3-ctx-32k:
+    engine: swiftlm
+    description: Gemma 4 31B BF16 SwiftLM speculative profile using the 0.5B Gemma assistant drafter with 3 draft tokens.
+    model_filters:
+      - gemma-4-31b-it-bf16
+    context_window: 32768
+    command_overrides:
+      <<: *swiftlm_gemma4_bf16_32k_command
+      upsert_args:
+        --ctx-size: "32768"
+        --prefill-size: "1024"
+        --gpu-layers: "auto"
+        --draft-model: "mlx-community/gemma-4-31B-it-assistant-bf16"
+        --num-draft-tokens: "3"
+  swiftlm-gemma4-bf16-assistant-draft-6-ctx-32k:
+    engine: swiftlm
+    description: Gemma 4 31B BF16 SwiftLM speculative profile using the 0.5B Gemma assistant drafter with the single-request recommended 6-token block.
+    model_filters:
+      - gemma-4-31b-it-bf16
+    context_window: 32768
+    command_overrides:
+      <<: *swiftlm_gemma4_bf16_32k_command
+      upsert_args:
+        --ctx-size: "32768"
+        --prefill-size: "1024"
+        --gpu-layers: "auto"
+        --draft-model: "mlx-community/gemma-4-31B-it-assistant-bf16"
+        --num-draft-tokens: "6"
   swiftlm-baseline:
     engine: swiftlm
     description: Current SwiftLM baseline from experiment engine config.
@@ -933,6 +4721,421 @@ profiles:
     command_overrides:
       upsert_args:
         --gpu-layers: "auto"
+  swiftlm-qwen-gpu-auto-ctx-135k:
+    engine: swiftlm
+    description: Non-thinking Qwen SwiftLM profile with auto GPU layers and 135K context.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "135168"
+  swiftlm-b644-qwen9b-template-gpu-auto:
+    engine: swiftlm
+    description: SwiftLM b644 Qwen3.5 9B template regression sanity profile with non-thinking multi-turn/tool probes.
+    model_filters:
+      - qwen3.5-9b
+    context_window: 32768
+    omp_overrides:
+      thinking: low
+      provider_name: bench-swiftlm-b644-qwen9b-template
+      provider_max_tokens: 4096
+    command_overrides:
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "32768"
+  swiftlm-b644-qwen9b-thinking-template-gpu-auto:
+    engine: swiftlm
+    description: SwiftLM b644 Qwen3.5 9B thinking-mode template regression sanity profile.
+    model_filters:
+      - qwen3.5-9b
+    context_window: 32768
+    omp_overrides:
+      thinking: low
+      provider_name: bench-swiftlm-b644-qwen9b-thinking-template
+      provider_max_tokens: 4096
+    command_overrides:
+      append_args:
+        - --thinking
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "32768"
+  swiftlm-b644-qwen27-135k-gpu-auto:
+    engine: swiftlm
+    description: SwiftLM b644 dense Qwen 27B 135K sanity profile with post-task recall.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-swiftlm-b644-qwen27-135k
+      provider_max_tokens: 4096
+    command_overrides:
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "135168"
+  swiftlm-qwen-gpu-auto-turbo-kv-ctx-200k:
+    engine: swiftlm
+    description: Non-thinking dense Qwen SwiftLM profile with TurboQuant KV and 200K context.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      append_args:
+        - --turbo-kv
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "200000"
+  swiftlm-b644-qwen35-a3b-135k-stream-experts:
+    engine: swiftlm
+    description: SwiftLM b644 Qwen A3B 135K stream-experts control without TurboQuant KV.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    env_overrides:
+      SWIFTLM_TOP_K: "4"
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-swiftlm-b644-qwen35-a3b-stream-experts
+      provider_max_tokens: 4096
+    command_overrides:
+      append_args:
+        - --stream-experts
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "135168"
+  swiftlm-b644-qwen35-a3b-135k-stream-experts-turbo-kv:
+    engine: swiftlm
+    description: SwiftLM b644 Qwen A3B 135K stream-experts plus TurboQuant KV profile.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    env_overrides:
+      SWIFTLM_TOP_K: "4"
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-swiftlm-b644-qwen35-a3b-stream-experts-turbo-kv
+      provider_max_tokens: 4096
+    command_overrides:
+      append_args:
+        - --stream-experts
+        - --turbo-kv
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "135168"
+  swiftlm-qwen-a3b-stream-experts-ctx-135k:
+    engine: swiftlm
+    description: Non-thinking Qwen A3B SwiftLM profile with SSD expert streaming, TurboQuant KV, and 135K context.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    env_overrides:
+      SWIFTLM_TOP_K: "4"
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      append_args:
+        - --stream-experts
+        - --turbo-kv
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "135168"
+  swiftlm-gemma-gpu-auto-turbo-kv-ctx-135k:
+    engine: swiftlm
+    description: Gemma 31B SwiftLM profile with auto GPU layers, TurboQuant KV, and 135K context.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      append_args:
+        - --turbo-kv
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "135168"
+  swiftlm-gemma-gpu-auto-ctx-32k:
+    engine: swiftlm
+    description: Gemma 31B SwiftLM control with auto GPU layers and 32K context.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    command_overrides:
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "32768"
+  swiftlm-gemma-retry-ctx-32k:
+    engine: swiftlm
+    description: Gemma 31B SwiftLM retry-efficiency profile with auto GPU layers, 32K context, and reduced OMP surface.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    omp_overrides:
+      thinking: low
+      provider_name: bench-swiftlm-gemma-retry-32k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides:
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "32768"
+  swiftlm-gemma-gpu-auto-turbo-kv-ctx-200k-risk:
+    engine: swiftlm
+    description: Gemma 31B SwiftLM risk profile with auto GPU layers, TurboQuant KV, and 200K context.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      append_args:
+        - --turbo-kv
+      upsert_args:
+        --gpu-layers: "auto"
+        --ctx-size: "200000"
+  omlx-no-cache:
+    engine: omlx
+    description: oMLX control profile with paged SSD cache disabled.
+    command_overrides:
+      append_args:
+        - --no-cache
+      upsert_args:
+        --base-path: ".cache/engines/omlx-no-cache"
+        --max-concurrent-requests: "1"
+  omlx-ssd-cache:
+    engine: omlx
+    description: oMLX paged SSD cache profile with a moderate in-memory hot tier.
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-ssd-cache"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-ssd-cache/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-hot-cache-20gb:
+    engine: omlx
+    description: oMLX paged SSD cache profile with a larger 20GB hot cache tier.
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-hot-cache-20gb"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-hot-cache-20gb/ssd"
+        --hot-cache-max-size: "20GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "1024"
+  omlx-qwen-a3b-ssd-cache-ctx-135k:
+    engine: omlx
+    description: oMLX Qwen A3B 135K promoted SSD-cache profile for comparison with the vllm-mlx winner.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen-a3b-ssd-cache-ctx-135k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen-a3b-ssd-cache-ctx-135k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-qwen-a3b-ssd-cache-ctx-200k:
+    engine: omlx
+    description: oMLX Qwen A3B 200K promoted SSD-cache profile to test whether oMLX can preserve tool behavior at the target context.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    extra_probes:
+      - context_recall_135k
+      - context_recall_200k
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-qwen-a3b-ssd-cache-ctx-200k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-qwen-a3b-ssd-cache-ctx-200k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-gemma-ssd-cache-ctx-32k:
+    engine: omlx
+    description: oMLX Gemma 31B SSD-cache control profile at 32K context.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-gemma-ssd-cache-ctx-32k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-gemma-ssd-cache-ctx-32k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-gemma-retry-ssd-cache-ctx-32k:
+    engine: omlx
+    description: oMLX Gemma 31B retry-efficiency profile using SSD cache at 32K context and reduced OMP surface.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    omp_overrides:
+      thinking: low
+      provider_name: bench-omlx-gemma-retry-32k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-gemma-retry-ssd-cache-ctx-32k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-gemma-retry-ssd-cache-ctx-32k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-gemma-minimal-tools-ctx-32k:
+    engine: omlx
+    description: oMLX Gemma 31B 32K profile with task-specific OMP tool surfaces to isolate tool-wrapper overhead.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    omp_overrides: &omlx_gemma_minimal_tool_omp
+      thinking: low
+      provider_name: bench-omlx-gemma-minimal-tools
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+      task_tools: &omlx_gemma_task_tools
+        read_json_value:
+          - read
+        grep_multi_symbol:
+          - grep
+        bash_filter_count:
+          - bash
+        edit_json:
+          - read
+          - edit
+        fix_test_minimal:
+          - find
+          - read
+          - edit
+          - bash
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-gemma-minimal-tools-ctx-32k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-gemma-minimal-tools-ctx-32k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-gemma-warm-repeat-a-ctx-32k:
+    engine: omlx
+    description: First pass of the oMLX Gemma 31B warm-cache repeat, sharing the same SSD cache namespace with repeat B.
+    cache_namespace: omlx-gemma-warm-repeat-ctx-32k
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    omp_overrides:
+      <<: *omlx_gemma_minimal_tool_omp
+      provider_name: bench-omlx-gemma-warm-repeat
+    command_overrides: &omlx_gemma_warm_repeat_command
+      upsert_args:
+        --base-path: ".cache/engines/omlx-gemma-warm-repeat-ctx-32k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-gemma-warm-repeat-ctx-32k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-gemma-warm-repeat-b-ctx-32k:
+    engine: omlx
+    description: Second pass of the oMLX Gemma 31B warm-cache repeat, reusing repeat A's SSD cache namespace.
+    cache_namespace: omlx-gemma-warm-repeat-ctx-32k
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 32768
+    omp_overrides:
+      <<: *omlx_gemma_minimal_tool_omp
+      provider_name: bench-omlx-gemma-warm-repeat
+    command_overrides: *omlx_gemma_warm_repeat_command
+  omlx-gemma-minimal-tools-ctx-64k:
+    engine: omlx
+    description: oMLX Gemma 31B 64K context profile with task-specific OMP tools.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 65536
+    omp_overrides:
+      <<: *omlx_gemma_minimal_tool_omp
+      provider_name: bench-omlx-gemma-minimal-tools-64k
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-gemma-minimal-tools-ctx-64k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-gemma-minimal-tools-ctx-64k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-gemma-minimal-tools-ctx-135k:
+    engine: omlx
+    description: oMLX Gemma 31B 135K context profile with task-specific OMP tools and long-context direct probes.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 135168
+    extra_probes:
+      - tool_required_135k
+      - json_object_135k
+      - context_recall_135k
+    omp_overrides:
+      <<: *omlx_gemma_minimal_tool_omp
+      provider_name: bench-omlx-gemma-minimal-tools-135k
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-gemma-minimal-tools-ctx-135k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-gemma-minimal-tools-ctx-135k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  omlx-gemma-ssd-cache-ctx-135k:
+    engine: omlx
+    description: oMLX Gemma 31B SSD-cache profile at 135K context.
+    model_filters:
+      - gemma-4-31b-it-q4-k-m
+    context_window: 135168
+    extra_probes:
+      - context_recall_135k
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-gemma-ssd-cache-ctx-135k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-gemma-ssd-cache-ctx-135k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
   swiftlm-top-k-40:
     engine: swiftlm
     description: Set default top-k sampling to 40.
@@ -952,45 +5155,3 @@ profiles:
       append_args:
         - --thinking
         - --dflash
-  pmetal-baseline:
-    engine: pmetal
-    description: Current PMetal OpenAI-compatible serve baseline.
-    command_overrides: {}
-  pmetal-continuous-batch:
-    engine: pmetal
-    description: Enable PMetal continuous batching for concurrent request behavior.
-    command_overrides:
-      append_args:
-        - --continuous-batch
-  pmetal-max-seq-8192:
-    engine: pmetal
-    description: Increase PMetal serve KV cache sequence length to 8192.
-    command_overrides:
-      upsert_args:
-        --max-seq-len: "8192"
-  pmetal-kv-q8:
-    engine: pmetal
-    description: Force PMetal 8-bit KV cache quantization.
-    command_overrides:
-      upsert_args:
-        --kv-quant: "8"
-  pmetal-no-kv-quant:
-    engine: pmetal
-    description: Disable PMetal KV cache quantization for fp16 cache control behavior.
-    command_overrides:
-      append_args:
-        - --no-kv-quant
-  pmetal-turboquant-q3_5:
-    engine: pmetal
-    description: Enable PMetal TurboQuant KV cache compression with the q3_5 quality preset.
-    command_overrides:
-      append_args:
-        - --kv-turboquant
-      upsert_args:
-        --kv-turboquant-preset: "q3_5"
-  pmetal-fp8:
-    engine: pmetal
-    description: Quantize PMetal weights to FP8 at load time.
-    command_overrides:
-      append_args:
-        - --fp8

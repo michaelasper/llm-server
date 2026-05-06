@@ -95,6 +95,38 @@ def test_proxy_normalizes_openai_message_content_parts_when_enabled(monkeypatch,
     assert trace["request_json"] == forwarded
 
 
+def test_proxy_merges_system_messages_when_enabled(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    fake_client = _FakeAsyncClient(_FakeResponse([b'{"ok":true}']))
+    app = create_proxy_app(
+        target_base_url="http://upstream.test",
+        trace_path=trace_path,
+        normalize_message_content=True,
+        normalize_system_messages=True,
+    )
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: fake_client)
+
+    response = TestClient(app).post(
+        "/v1/chat/completions",
+        json={
+            "stream": True,
+            "messages": [
+                {"role": "system", "content": "Identity block."},
+                {"role": "system", "content": [{"type": "text", "text": "Workspace block."}]},
+                {"role": "user", "content": [{"type": "text", "text": "Read src/config.py."}]},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    forwarded = json.loads(fake_client.stream_kwargs["content"])
+    assert [message["role"] for message in forwarded["messages"]] == ["system", "user"]
+    assert forwarded["messages"][0]["content"] == "Identity block.\n\nWorkspace block."
+    assert forwarded["messages"][1]["content"] == "Read src/config.py."
+    trace = json.loads(trace_path.read_text().splitlines()[0])
+    assert trace["request_json"] == forwarded
+
+
 def test_proxy_leaves_openai_message_content_parts_by_default(monkeypatch, tmp_path):
     trace_path = tmp_path / "traces" / "proxy.jsonl"
     fake_client = _FakeAsyncClient(_FakeResponse([b'{"ok":true}']))

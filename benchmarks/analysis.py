@@ -7,6 +7,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
+from benchmarks.task_quality import excessive_tool_failure, tool_efficiency_warning
+
 
 DEFAULT_REPORT_ROOT = Path("reports/benchmarks")
 MAX_EXCERPT_CHARS = 360
@@ -25,6 +27,7 @@ def analyze_experiment_run(run_root: Path) -> dict[str, Any]:
     records_by_type = Counter(str(record.get("record_type", "unknown")) for record in records)
     profiles = _summarize_profiles(records)
     profile_list = list(profiles.values())
+    _normalize_profile_outcomes(profile_list)
     failure_patterns = _failure_patterns(profile_list)
     rankings = _rankings(profile_list)
 
@@ -149,7 +152,14 @@ def _summarize_profiles(records: list[dict[str, Any]]) -> dict[str, dict[str, An
     profiles: dict[str, dict[str, Any]] = {}
     for record in records:
         record_type = record.get("record_type")
-        if record_type not in {"profile_started", "api_probe_result", "omp_task_result", "profile_score", "profile_completed"}:
+        if record_type not in {
+            "profile_started",
+            "api_probe_result",
+            "omp_task_result",
+            "resource_metric",
+            "profile_score",
+            "profile_completed",
+        }:
             continue
 
         profile = _profile_for(profiles, record)
@@ -157,6 +167,7 @@ def _summarize_profiles(records: list[dict[str, Any]]) -> dict[str, dict[str, An
             profile["status"] = "running"
             profile["probes_requested"] = _string_list(record.get("probes"))
             profile["tasks_requested"] = _string_list(record.get("tasks"))
+            profile["fail_fast_probes"] = _string_list(record.get("fail_fast_probes"))
             continue
 
         if record_type == "api_probe_result":
@@ -167,9 +178,14 @@ def _summarize_profiles(records: list[dict[str, Any]]) -> dict[str, dict[str, An
             profile["tasks"].append(_summarize_task(record))
             continue
 
+        if record_type == "resource_metric":
+            profile["resource_metrics"].append(_summarize_resource_metric(_dict(record.get("metric"))))
+            continue
+
         if record_type == "profile_score":
             profile["score"] = _dict(record.get("score"))
             profile["ok"] = bool(record.get("ok"))
+            profile["promotable"] = _is_promotable(profile)
             if profile.get("status") != "completed":
                 profile["status"] = "scored"
             continue
@@ -178,6 +194,7 @@ def _summarize_profiles(records: list[dict[str, Any]]) -> dict[str, dict[str, An
             profile["status"] = "completed"
             profile["ok"] = bool(record.get("ok"))
             profile["failures"] = _string_list(record.get("failures"))
+            profile["promotable"] = _is_promotable(profile)
 
     return profiles
 
@@ -195,9 +212,12 @@ def _profile_for(profiles: dict[str, dict[str, Any]], record: Mapping[str, Any])
             "score": {},
             "probes_requested": [],
             "tasks_requested": [],
+            "fail_fast_probes": [],
             "api_probes": [],
             "tasks": [],
+            "resource_metrics": [],
             "failures": [],
+            "promotable": False,
         }
     profile = profiles[key]
     for field in ("profile", "engine", "model", "served_model"):
@@ -215,7 +235,7 @@ def _summarize_probe(probe: Mapping[str, Any]) -> dict[str, Any]:
         "name": _text(probe.get("name")),
         "ok": bool(probe.get("ok")),
     }
-    for field in ("response_shape", "status_code", "output_tokens", "tokens_per_second", "ttft_seconds", "elapsed_seconds"):
+    for field in ("phase", "response_shape", "status_code", "output_tokens", "tokens_per_second", "ttft_seconds", "elapsed_seconds"):
         if probe.get(field) is not None:
             summary[field] = probe.get(field)
     error = _excerpt(probe.get("error"))
@@ -239,13 +259,91 @@ def _summarize_task(record: Mapping[str, Any]) -> dict[str, Any]:
         summary["validation_ok"] = bool(validation.get("ok"))
     if parsed.get("tool_execution_count") is not None:
         summary["tool_execution_count"] = parsed.get("tool_execution_count")
+    retry = _dict(result.get("retry"))
+    if retry:
+        summary["retry"] = {
+            key: retry.get(key)
+            for key in (
+                "enabled",
+                "attempts_requested",
+                "attempts_used",
+                "first_success_attempt",
+                "failed_attempts",
+                "total_elapsed_seconds",
+                "time_to_success_seconds",
+                "total_tool_execution_count",
+            )
+            if retry.get(key) is not None
+        }
+    attempts = [_summarize_attempt(_dict(attempt)) for attempt in _list(result.get("attempts"))]
+    if attempts:
+        summary["attempts"] = attempts
+    for field in (
+        "assistant_turn_count",
+        "assistant_total_input_tokens",
+        "assistant_total_output_tokens",
+        "assistant_cache_read_tokens",
+        "assistant_cache_write_tokens",
+    ):
+        if parsed.get(field) is not None:
+            summary[field] = parsed.get(field)
+    durations = _number_list(parsed.get("assistant_turn_durations_ms"))
+    if durations:
+        summary["assistant_turn_duration_ms_p50"] = _percentile(durations, 0.5)
+        summary["assistant_turn_duration_ms_p90"] = _percentile(durations, 0.9)
+        summary["assistant_turn_duration_ms_max"] = max(durations)
+    ttfts = _number_list(parsed.get("assistant_ttft_ms"))
+    if ttfts:
+        summary["assistant_ttft_ms_p50"] = _percentile(ttfts, 0.5)
+        summary["assistant_ttft_ms_p90"] = _percentile(ttfts, 0.9)
+        summary["assistant_ttft_ms_max"] = max(ttfts)
     tool_names = _string_list(parsed.get("tool_names"))
     if tool_names:
         summary["tool_names"] = tool_names
     final_text = _excerpt(validation.get("final_text") or parsed.get("final_text"))
     if final_text:
         summary["final_text_excerpt"] = final_text
-    error = _excerpt(result.get("error") or validation.get("error"))
+    error = _excerpt(result.get("error") or validation.get("error") or parsed.get("error_message"))
+    if not error:
+        error = _context_limit_excerpt(result.get("stdout") or result.get("stderr"))
+    if error:
+        summary["error_excerpt"] = error
+    return summary
+
+
+def _summarize_attempt(attempt: Mapping[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "attempt": attempt.get("attempt"),
+        "ok": bool(attempt.get("ok")),
+    }
+    for field in ("elapsed_seconds", "exit_code", "tool_execution_count"):
+        if attempt.get(field) is not None:
+            summary[field] = attempt.get(field)
+    validation = _dict(attempt.get("validation"))
+    if validation:
+        summary["validation_ok"] = bool(validation.get("ok"))
+    tool_names = _string_list(attempt.get("tool_names"))
+    if tool_names:
+        summary["tool_names"] = tool_names
+    final_text = _excerpt(attempt.get("final_text_excerpt"))
+    if final_text:
+        summary["final_text_excerpt"] = final_text
+    error = _excerpt(attempt.get("error") or attempt.get("stderr_excerpt"))
+    if error:
+        summary["error_excerpt"] = error
+    return summary
+
+
+def _summarize_resource_metric(metric: Mapping[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "phase": _text(metric.get("phase")),
+        "process": _text(metric.get("process")),
+        "ok": bool(metric.get("ok")),
+    }
+    for field in ("pid", "process_group_id", "rss_bytes", "rss_mb", "system_memory_mb", "scope"):
+        if metric.get(field) is not None:
+            summary[field] = metric.get(field)
+    error = _excerpt(metric.get("error"))
     if error:
         summary["error_excerpt"] = error
     return summary
@@ -253,10 +351,10 @@ def _summarize_task(record: Mapping[str, Any]) -> dict[str, Any]:
 
 def _rankings(profiles: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     scored = [_ranking_entry(profile) for profile in profiles if _dict(profile.get("score")).get("total") is not None]
-    scored.sort(key=lambda item: item.get("total", 0.0), reverse=True)
+    scored.sort(key=_ranking_sort_key)
     buckets = ("reliability", "tool_behavior", "speed", "resource_behavior")
     by_bucket = {
-        bucket: sorted(scored, key=lambda item, name=bucket: _bucket_value(item, name), reverse=True)[:5]
+        bucket: sorted(scored, key=lambda item, name=bucket: _bucket_sort_key(item, name))[:5]
         for bucket in buckets
     }
     return {"overall": scored[:10], "by_bucket": by_bucket}
@@ -286,6 +384,14 @@ def _bucket_value(item: Mapping[str, Any], name: str) -> float:
     return float(value) if isinstance(value, (int, float)) else -1.0
 
 
+def _ranking_sort_key(item: Mapping[str, Any]) -> tuple[bool, bool, float]:
+    return (not bool(item.get("promotable")), item.get("ok") is not True, -float(item.get("total") or 0.0))
+
+
+def _bucket_sort_key(item: Mapping[str, Any], name: str) -> tuple[bool, bool, float]:
+    return (not bool(item.get("promotable")), item.get("ok") is not True, -_bucket_value(item, name))
+
+
 def _ranking_entry(profile: Mapping[str, Any]) -> dict[str, Any]:
     score = _dict(profile.get("score"))
     return {
@@ -294,14 +400,63 @@ def _ranking_entry(profile: Mapping[str, Any]) -> dict[str, Any]:
         "model": profile.get("model"),
         "served_model": profile.get("served_model"),
         "ok": profile.get("ok"),
+        "promotable": _is_promotable(profile),
         "total": score.get("total"),
         "buckets": _dict(score.get("buckets")),
     }
 
 
+def _is_promotable(profile: Mapping[str, Any]) -> bool:
+    if profile.get("ok") is not True:
+        return False
+    for task in _list(profile.get("tasks")):
+        if _task_context_limit_failure(task):
+            continue
+        if task.get("tool_execution_count") == 0:
+            return False
+        if _task_tool_loop_failure(task):
+            return False
+    return True
+
+
+def _normalize_profile_outcomes(profiles: list[dict[str, Any]]) -> None:
+    for profile in profiles:
+        recorded = _string_list(profile.get("failures"))
+        synthesized = _synthesized_profile_failures(profile)
+        hard_recorded = [
+            failure for failure in recorded if not _legacy_tool_overuse_warning_failure(profile, failure)
+        ]
+        hard_failures = _dedupe([*hard_recorded, *synthesized])
+        profile["failures"] = hard_failures
+
+        if profile.get("ok") is False and recorded and not hard_failures:
+            profile["ok"] = True
+        elif hard_failures:
+            profile["ok"] = False
+
+        profile["promotable"] = _is_promotable(profile)
+
+
+def _legacy_tool_overuse_warning_failure(profile: Mapping[str, Any], failure: str) -> bool:
+    if "tool_execution_count" not in failure or "exceeded limit" not in failure:
+        return False
+    for task in _list(profile.get("tasks")):
+        warning = _task_tool_overuse_warning(task)
+        task_name = _text(task.get("name"))
+        tool_count = task.get("tool_execution_count")
+        if not warning or not task_name or tool_count is None:
+            continue
+        if task_name in failure and f"tool_execution_count {tool_count}" in failure:
+            return True
+    return False
+
+
 def _failure_patterns(profiles: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     failed_tasks: list[dict[str, Any]] = []
     low_tool_tasks: list[dict[str, Any]] = []
+    tool_loop_tasks: list[dict[str, Any]] = []
+    tool_overuse_tasks: list[dict[str, Any]] = []
+    context_limit_tasks: list[dict[str, Any]] = []
     api_failures: list[dict[str, Any]] = []
     failed_profiles: list[dict[str, Any]] = []
 
@@ -321,14 +476,25 @@ def _failure_patterns(profiles: list[dict[str, Any]]) -> dict[str, list[dict[str
 
         for task in _list(profile.get("tasks")):
             tool_count = task.get("tool_execution_count")
-            if tool_count == 0:
+            context_limit = _task_context_limit_failure(task)
+            tool_loop = _task_tool_loop_failure(task)
+            tool_overuse = _task_tool_overuse_warning(task)
+            if context_limit:
+                context_limit_tasks.append(_task_pattern(profile, task, context_limit))
+            elif tool_count == 0:
                 low_tool_tasks.append(_task_pattern(profile, task, "tool_execution_count was 0"))
+            elif tool_loop:
+                tool_loop_tasks.append(_task_pattern(profile, task, tool_loop))
+            elif tool_overuse:
+                tool_overuse_tasks.append(_task_pattern(profile, task, tool_overuse))
             if task.get("ok"):
                 continue
             failed_tasks.append(_task_pattern(profile, task, _task_failure_text(profile, task)))
 
-        if profile.get("ok") is False:
-            failures = _string_list(profile.get("failures")) or _synthesized_profile_failures(profile)
+        synthesized = _synthesized_profile_failures(profile)
+        if profile.get("ok") is False or synthesized:
+            recorded = _string_list(profile.get("failures"))
+            failures = _dedupe([*synthesized, *recorded])
             failed_profiles.append(
                 {
                     "profile": profile.get("profile"),
@@ -341,6 +507,9 @@ def _failure_patterns(profiles: list[dict[str, Any]]) -> dict[str, list[dict[str
     return {
         "failed_tasks": failed_tasks,
         "low_tool_tasks": low_tool_tasks,
+        "tool_loop_tasks": tool_loop_tasks,
+        "tool_overuse_tasks": tool_overuse_tasks,
+        "context_limit_tasks": context_limit_tasks,
         "api_failures": api_failures,
         "failed_profiles": failed_profiles,
     }
@@ -353,15 +522,21 @@ def _synthesized_profile_failures(profile: Mapping[str, Any]) -> list[str]:
             failures.append(f"api probe {_text(probe.get('name')) or 'unknown'} failed")
     for task in _list(profile.get("tasks")):
         task_name = _text(task.get("name")) or "unknown"
+        context_limit = _task_context_limit_failure(task)
         if not task.get("ok"):
-            if task.get("validation_ok") is False:
+            if context_limit:
+                failures.append(f"omp task {task_name} context limit: {context_limit}")
+            elif task.get("validation_ok") is False:
                 failures.append(f"omp task {task_name} validation failed")
             elif task.get("error_excerpt"):
                 failures.append(f"omp task {task_name} errored")
             else:
                 failures.append(f"omp task {task_name} failed")
-        if task.get("tool_execution_count") == 0:
+        if task.get("tool_execution_count") == 0 and not context_limit:
             failures.append(f"omp task {task_name} used no tools")
+        tool_loop = _task_tool_loop_failure(task)
+        if tool_loop and not context_limit:
+            failures.append(f"omp task {task_name} tool loop: {tool_loop}")
     return _dedupe(failures)
 
 
@@ -377,6 +552,9 @@ def _task_pattern(profile: Mapping[str, Any], task: Mapping[str, Any], failure: 
 
 def _task_failure_text(profile: Mapping[str, Any], task: Mapping[str, Any]) -> str:
     task_name = str(task.get("name", "task"))
+    context_limit = _task_context_limit_failure(task)
+    if context_limit:
+        return context_limit
     for failure in _string_list(profile.get("failures")):
         if task_name and task_name in failure:
             return failure
@@ -385,6 +563,40 @@ def _task_failure_text(profile: Mapping[str, Any], task: Mapping[str, Any]) -> s
     if task.get("validation_ok") is False:
         return f"{task_name} validation failed"
     return f"{task_name} failed"
+
+
+def _profile_has_context_limit(profile: Mapping[str, Any]) -> bool:
+    return any(_task_context_limit_failure(task) for task in _list(profile.get("tasks")))
+
+
+def _task_context_limit_failure(task: Mapping[str, Any]) -> str:
+    return _context_limit_excerpt(task.get("error_excerpt"))
+
+
+def _task_tool_loop_failure(task: Mapping[str, Any]) -> str:
+    return excessive_tool_failure(task.get("name"), task.get("tool_execution_count"))
+
+
+def _task_tool_overuse_warning(task: Mapping[str, Any]) -> str:
+    return tool_efficiency_warning(task.get("name"), task.get("tool_execution_count"))
+
+
+def _context_limit_excerpt(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    compact = " ".join(value.replace("\\n", " ").split())
+    if "Prompt too long" not in compact and "max context window" not in compact:
+        return ""
+    start = compact.find("Prompt too long")
+    if start < 0:
+        start = compact.find("max context window")
+    end = compact.find("raw-http-request", start)
+    if end < 0:
+        end = start + 180
+    repeated = compact.find("Prompt too long", start + len("Prompt too long"))
+    if repeated > 0:
+        end = min(end, repeated)
+    return compact[start:end].rstrip()
 
 
 def _profile_counts_table(counts: Mapping[str, Any]) -> str:
@@ -401,13 +613,13 @@ def _ranking_table(items: list[dict[str, Any]]) -> str:
     if not items:
         return "_No scored profiles yet._"
     lines = [
-        "| Rank | Engine | Model | Profile | Score | Reliability | Tools | Speed | Resources | OK |",
-        "|---:|---|---|---|---:|---:|---:|---:|---:|---|",
+        "| Rank | Engine | Model | Profile | Score | Reliability | Tools | Speed | Resources | OK | Promotable |",
+        "|---:|---|---|---|---:|---:|---:|---:|---:|---|---|",
     ]
     for index, item in enumerate(items[:8], start=1):
         buckets = _dict(item.get("buckets"))
         lines.append(
-            "| {rank} | {engine} | {model} | {profile} | {total} | {reliability} | {tools} | {speed} | {resources} | {ok} |".format(
+            "| {rank} | {engine} | {model} | {profile} | {total} | {reliability} | {tools} | {speed} | {resources} | {ok} | {promotable} |".format(
                 rank=index,
                 engine=_cell(item.get("engine")),
                 model=_cell(item.get("model")),
@@ -418,6 +630,7 @@ def _ranking_table(items: list[dict[str, Any]]) -> str:
                 speed=_number(buckets.get("speed")),
                 resources=_number(buckets.get("resource_behavior")),
                 ok=_cell(item.get("ok")),
+                promotable=_cell(item.get("promotable")),
             )
         )
     return "\n".join(lines)
@@ -427,16 +640,32 @@ def _failure_table(patterns: Mapping[str, Any]) -> str:
     failed_tasks = _list(patterns.get("failed_tasks"))
     api_failures = _list(patterns.get("api_failures"))
     low_tool_tasks = _list(patterns.get("low_tool_tasks"))
-    if not failed_tasks and not api_failures and not low_tool_tasks:
+    tool_loop_tasks = _list(patterns.get("tool_loop_tasks"))
+    tool_overuse_tasks = _list(patterns.get("tool_overuse_tasks"))
+    context_limit_tasks = _list(patterns.get("context_limit_tasks"))
+    if (
+        not failed_tasks
+        and not api_failures
+        and not low_tool_tasks
+        and not tool_loop_tasks
+        and not tool_overuse_tasks
+        and not context_limit_tasks
+    ):
         return "_No failures recorded yet._"
 
     lines = ["| Kind | Engine | Model | Profile | Probe/Task | Signal |", "|---|---|---|---|---|---|"]
+    for item in context_limit_tasks[:10]:
+        lines.append(_pattern_row("context-limit", item, item.get("task")))
     for item in failed_tasks[:10]:
         lines.append(_pattern_row("task", item, item.get("task")))
     for item in api_failures[:10]:
         lines.append(_pattern_row("api", item, item.get("probe")))
     for item in low_tool_tasks[:10]:
         lines.append(_pattern_row("low-tool", item, item.get("task")))
+    for item in tool_loop_tasks[:10]:
+        lines.append(_pattern_row("tool-loop", item, item.get("task")))
+    for item in tool_overuse_tasks[:10]:
+        lines.append(_pattern_row("tool-overuse", item, item.get("task")))
     return "\n".join(lines)
 
 
@@ -496,6 +725,25 @@ def _dedupe(values: list[str]) -> list[str]:
         seen.add(value)
         result.append(value)
     return result
+
+
+def _number_list(value: Any) -> list[float]:
+    if not isinstance(value, list):
+        return []
+    return [float(item) for item in value if isinstance(item, (int, float)) and not isinstance(item, bool)]
+
+
+def _percentile(values: list[float], percentile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * percentile
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    fraction = position - lower
+    return round(ordered[lower] + ((ordered[upper] - ordered[lower]) * fraction), 3)
 
 
 def _text(value: Any) -> str:

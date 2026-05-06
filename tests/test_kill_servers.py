@@ -7,7 +7,18 @@ from benchmarks.kill_servers import collect_listeners, configured_ports, main, t
 def test_configured_ports_include_all_benchmark_engine_and_proxy_ports():
     config = load_benchmark_config(Path("configs/engines.yml"))
 
-    assert configured_ports(config) == (8011, 8012, 8014, 8015, 8111, 8112, 8114, 8115)
+    assert configured_ports(config) == (
+        8011,
+        8012,
+        8014,
+        8016,
+        8017,
+        8111,
+        8112,
+        8114,
+        8116,
+        8117,
+    )
 
 
 def test_collect_listeners_omits_ports_without_listener_pids():

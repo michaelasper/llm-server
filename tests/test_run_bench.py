@@ -2,7 +2,16 @@ from dataclasses import replace
 from pathlib import Path
 
 from benchmarks.config import load_benchmark_config
-from benchmarks.run_bench import PairRunContext, build_run_id, engine_environment, filter_pairs, main, run_pair
+from benchmarks.run_bench import (
+    CONTEXT_RECALL_TOKEN_BUDGETS,
+    PairRunContext,
+    build_run_id,
+    engine_environment,
+    filter_pairs,
+    main,
+    run_direct_api_probes,
+    run_pair,
+)
 
 
 def test_build_run_id_has_prefix():
@@ -50,12 +59,182 @@ def test_engine_environment_isolates_runtime_cache_by_namespace(tmp_path):
     assert first["HF_HUB_CACHE"] == second["HF_HUB_CACHE"] == str(tmp_path / ".cache" / "huggingface" / "hub")
 
 
+def test_named_context_recall_probes_reserve_tokenizer_headroom(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def __init__(self, name):
+            self.name = name
+
+        def to_dict(self):
+            return {"name": self.name, "ok": True}
+
+    def fake_context_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe(kwargs["name"])
+
+    monkeypatch.setattr("benchmarks.run_bench.run_context_recall_probe", fake_context_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("context_recall_32k", "context_recall_135k", "context_recall_200k"),
+    )
+
+    assert [item["name"] for item in results] == [
+        "context_recall_32k",
+        "context_recall_135k",
+        "context_recall_200k",
+    ]
+    assert {call["name"]: call["target_tokens"] for call in calls} == CONTEXT_RECALL_TOKEN_BUDGETS
+
+
+def test_context_lifecycle_probe_uses_200k_lifecycle_budget(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def to_dict(self):
+            return {"name": "context_lifecycle_200k", "ok": True}
+
+    def fake_lifecycle_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe()
+
+    monkeypatch.setattr("benchmarks.run_bench.run_context_lifecycle_probe", fake_lifecycle_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("context_lifecycle_200k",),
+    )
+
+    assert results == [{"name": "context_lifecycle_200k", "ok": True}]
+    assert calls[0]["name"] == "context_lifecycle_200k"
+    assert calls[0]["target_tokens"] == 170_000
+    assert calls[0]["head_marker"] == "lifecycle-cedar-200k"
+    assert calls[0]["tail_marker"] == "lifecycle-maple-200k"
+
+
+def test_named_long_context_tool_and_json_probes_use_context_budgets(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    tool_calls = []
+    json_calls = []
+
+    class _FakeProbe:
+        def __init__(self, name):
+            self.name = name
+
+        def to_dict(self):
+            return {"name": self.name, "ok": True}
+
+    def fake_tool_probe(**kwargs):
+        tool_calls.append(kwargs)
+        return _FakeProbe(kwargs["name"])
+
+    def fake_json_probe(**kwargs):
+        json_calls.append(kwargs)
+        return _FakeProbe(kwargs["name"])
+
+    monkeypatch.setattr("benchmarks.run_bench.run_tool_shape_probe", fake_tool_probe)
+    monkeypatch.setattr("benchmarks.run_bench.run_json_object_probe", fake_json_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("tool_required_135k", "json_object_135k"),
+    )
+
+    assert [item["name"] for item in results] == ["tool_required_135k", "json_object_135k"]
+    assert tool_calls[0]["required"] is True
+    assert tool_calls[0]["context_tokens"] == CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_135k"]
+    assert tool_calls[0]["context_marker"] == "tool-135k"
+    assert json_calls[0]["context_tokens"] == CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_135k"]
+    assert json_calls[0]["context_marker"] == "json-135k"
+
+
+def test_direct_api_probes_include_required_streaming_tool_probe(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def to_dict(self):
+            return {"name": "tool_required_stream", "ok": True, "response_shape": "valid_stream_tool_calls"}
+
+    def fake_streaming_tool_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe()
+
+    monkeypatch.setattr("benchmarks.run_bench.run_streaming_tool_shape_probe", fake_streaming_tool_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("tool_required_stream",),
+    )
+
+    assert results == [{"name": "tool_required_stream", "ok": True, "response_shape": "valid_stream_tool_calls"}]
+    assert calls[0]["base_url"] == "http://127.0.0.1:8000/v1"
+    assert calls[0]["model"] == pair.served_model
+
+
+def test_direct_api_probes_stop_after_failed_fail_fast_probe(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def __init__(self, name, ok=True):
+            self.name = name
+            self.ok = ok
+
+        def to_dict(self):
+            return {"name": self.name, "ok": self.ok}
+
+    def fake_tool_probe(**kwargs):
+        calls.append(kwargs["name"])
+        return _FakeProbe(kwargs["name"], ok=False)
+
+    def fake_json_probe(**kwargs):
+        calls.append(kwargs["name"])
+        return _FakeProbe(kwargs["name"], ok=True)
+
+    def fake_context_probe(**kwargs):
+        calls.append(kwargs["name"])
+        return _FakeProbe(kwargs["name"], ok=True)
+
+    monkeypatch.setattr("benchmarks.run_bench.run_tool_shape_probe", fake_tool_probe)
+    monkeypatch.setattr("benchmarks.run_bench.run_json_object_probe", fake_json_probe)
+    monkeypatch.setattr("benchmarks.run_bench.run_context_recall_probe", fake_context_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("tool_required_32k", "json_object_32k", "context_recall_32k"),
+        fail_fast_probe_names=("tool_required_32k",),
+    )
+
+    assert results == [{"name": "tool_required_32k", "ok": False}]
+    assert calls == ["tool_required_32k"]
+
+
 def test_run_pair_records_startup_failure_and_cleans_engine(monkeypatch, tmp_path):
     config = load_benchmark_config(Path("configs/engines.yml"))
     pair = config.engine_model_pairs()[0]
     managed = _FakeManaged("engine")
 
     monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed)
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
     monkeypatch.setattr(
         "benchmarks.run_bench.wait_for_http",
         lambda url, timeout_seconds, **kwargs: {"ok": False, "url": url, "error": "not ready"},
@@ -155,6 +334,7 @@ def test_run_pair_stops_waiting_when_engine_exits_during_health_check(monkeypatc
         return {"ok": False, "url": url, "stopped": True}
 
     monkeypatch.setattr("benchmarks.run_bench.start_process", fake_start_process)
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
     monkeypatch.setattr("benchmarks.run_bench.wait_for_http", fake_wait_for_http)
     monkeypatch.setattr(
         "benchmarks.run_bench.run_direct_api_probes",
@@ -258,6 +438,17 @@ def test_run_pair_uses_profile_context_and_restores_omp_config(monkeypatch, tmp_
         task_names=("read_value",),
         probe_names=("chat_short",),
         restore_omp_config=True,
+        request_timeout_seconds=900,
+        context_window=135168,
+        omp_provider_name="bench-rapid-profile",
+        omp_provider_context_window=32768,
+        omp_provider_max_tokens=2048,
+        omp_compat_overrides={"supportsDeveloperRole": True},
+        omp_settings_overrides={"read.summarize.enabled": True},
+        omp_thinking="minimal",
+        omp_tools=("read", "bash", "edit"),
+        omp_disable_skills=True,
+        omp_disable_rules=True,
     )
     managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
     start_calls = []
@@ -315,15 +506,125 @@ def test_run_pair_uses_profile_context_and_restores_omp_config(monkeypatch, tmp_
     assert "rapid-mlx-qwen3.5-4b-baseline-hermes.jsonl" in " ".join(start_calls[1]["command"])
     assert probe_calls[0]["served_model"] == "served-profile"
     assert probe_calls[0]["probe_names"] == ("chat_short",)
+    assert probe_calls[0]["request_timeout_seconds"] == 900
     assert patch_calls[0]["entries"][0].served_model == "served-profile"
+    assert patch_calls[0]["entries"][0].provider_name == "bench-rapid-profile"
+    assert patch_calls[0]["entries"][0].model.context_window == 135168
+    assert patch_calls[0]["entries"][0].context_window == 32768
+    assert patch_calls[0]["entries"][0].max_tokens == 2048
+    assert patch_calls[0]["entries"][0].compat_overrides == {"supportsDeveloperRole": True}
+    assert patch_calls[0]["settings_overrides"] == {"read.summarize.enabled": True}
     assert omp_calls[0]["served_model"] == "served-profile"
+    assert omp_calls[0]["provider_name"] == "bench-rapid-profile"
+    assert omp_calls[0]["model"].context_window == 135168
     assert omp_calls[0]["profile"] == "baseline-hermes"
+    assert omp_calls[0]["thinking"] == "minimal"
+    assert omp_calls[0]["tools"] == ("read", "bash", "edit")
+    assert omp_calls[0]["disable_skills"] is True
+    assert omp_calls[0]["disable_rules"] is True
     assert restore_calls == [{"snapshot": "before"}]
 
 
-def test_run_pair_enables_pmetal_proxy_message_normalization(monkeypatch, tmp_path):
+def test_run_pair_applies_task_specific_omp_tools(monkeypatch, tmp_path):
     config = load_benchmark_config(Path("configs/engines.yml"))
-    pair = next(pair for pair in config.experiment_engine_model_pairs() if pair.engine.name == "pmetal")
+    pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
+    context = PairRunContext(
+        task_names=("read_json_value", "bash_filter_count", "edit_json"),
+        probe_names=(),
+        omp_tools=("read", "bash", "edit", "grep"),
+        omp_task_tools={
+            "read_json_value": ("read",),
+            "bash_filter_count": ("bash",),
+            "edit_json": ("read", "edit"),
+        },
+    )
+    managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
+    omp_calls = []
+
+    monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed.pop(0))
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.wait_for_http",
+        lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
+    )
+    monkeypatch.setattr("benchmarks.run_bench.run_direct_api_probes", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "benchmarks.run_bench.patch_omp_config",
+        lambda **kwargs: {"backup_path": "backup", "diff_path": "diff"},
+    )
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_omp_task",
+        lambda **kwargs: omp_calls.append(kwargs)
+        or {
+            "engine": pair.engine.name,
+            "model": pair.model.name,
+            "task": kwargs["task_name"],
+            "ok": True,
+        },
+    )
+
+    result = run_pair(config, pair, tmp_path, context=context)
+
+    assert result["ok"] is True
+    assert [(call["task_name"], call["tools"]) for call in omp_calls] == [
+        ("read_json_value", ("read",)),
+        ("bash_filter_count", ("bash",)),
+        ("edit_json", ("read", "edit")),
+    ]
+
+
+def test_run_pair_runs_post_task_probes_after_omp_tasks(monkeypatch, tmp_path):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
+    context = PairRunContext(
+        task_names=("read_value",),
+        probe_names=("chat_short",),
+        post_task_probe_names=("context_recall_200k",),
+    )
+    managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
+    events = []
+
+    monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed.pop(0))
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.wait_for_http",
+        lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
+    )
+
+    def fake_probes(*args, **kwargs):
+        events.append(("probe", kwargs["probe_names"]))
+        return [{"name": name, "ok": True} for name in kwargs["probe_names"]]
+
+    monkeypatch.setattr("benchmarks.run_bench.run_direct_api_probes", fake_probes)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.patch_omp_config",
+        lambda **kwargs: {"backup_path": "backup", "diff_path": "diff"},
+    )
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_omp_task",
+        lambda **kwargs: events.append(("task", kwargs["task_name"]))
+        or {
+            "engine": pair.engine.name,
+            "model": pair.model.name,
+            "task": kwargs["task_name"],
+            "ok": True,
+        },
+    )
+
+    result = run_pair(config, pair, tmp_path, context=context)
+
+    assert result["ok"] is True
+    assert events == [
+        ("probe", ("chat_short",)),
+        ("task", "read_value"),
+        ("probe", ("context_recall_200k",)),
+    ]
+    assert [item["probe"]["phase"] for item in result["api_results"]] == ["pre_task", "post_task"]
+
+
+def test_run_pair_enables_rapid_proxy_omp_message_normalization(monkeypatch, tmp_path):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
     context = PairRunContext(task_names=("read_value",), probe_names=())
     managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
     start_calls = []
@@ -357,6 +658,7 @@ def test_run_pair_enables_pmetal_proxy_message_normalization(monkeypatch, tmp_pa
 
     assert result["ok"] is True
     assert "--normalize-message-content" in start_calls[1]["command"]
+    assert "--normalize-system-messages" in start_calls[1]["command"]
 
 
 def test_run_pair_uses_context_omp_task_timeout(monkeypatch, tmp_path):
@@ -396,6 +698,170 @@ def test_run_pair_uses_context_omp_task_timeout(monkeypatch, tmp_path):
     assert omp_calls[0]["timeout_seconds"] == 123
 
 
+def test_run_pair_uses_retry_runner_when_context_requests_retries(monkeypatch, tmp_path):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
+    context = PairRunContext(
+        task_names=("read_value",),
+        probe_names=(),
+        omp_retry_attempts=3,
+    )
+    managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
+    retry_calls = []
+
+    monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed.pop(0))
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.wait_for_http",
+        lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
+    )
+    monkeypatch.setattr(
+        "benchmarks.run_bench.patch_omp_config",
+        lambda **kwargs: {"backup_path": "backup", "diff_path": "diff"},
+    )
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_omp_task",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("single-attempt runner should not be used")),
+    )
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_omp_task_with_retries",
+        lambda **kwargs: retry_calls.append(kwargs)
+        or {
+            "engine": pair.engine.name,
+            "model": pair.model.name,
+            "task": kwargs["task_name"],
+            "ok": True,
+            "retry": {"enabled": True, "attempts_requested": kwargs["retry_attempts"]},
+        },
+    )
+
+    result = run_pair(config, pair, tmp_path, context=context)
+
+    assert result["ok"] is True
+    assert retry_calls[0]["retry_attempts"] == 3
+    assert result["omp_results"][0]["retry"]["attempts_requested"] == 3
+
+
+def test_run_pair_skips_omp_when_fail_fast_probe_fails(monkeypatch, tmp_path):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
+    context = PairRunContext(
+        task_names=("read_value",),
+        probe_names=("tool_required", "json_object"),
+        fail_fast_probes=("tool_required", "json_object"),
+    )
+    managed = _FakeManaged("engine")
+
+    monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed)
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.wait_for_http",
+        lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
+    )
+    def fake_probes(*args, **kwargs):
+        assert kwargs["fail_fast_probe_names"] == ("tool_required", "json_object")
+        return [
+            {"name": "tool_required", "ok": True},
+            {"name": "json_object", "ok": False, "response_shape": "text_fallback"},
+        ]
+
+    monkeypatch.setattr("benchmarks.run_bench.run_direct_api_probes", fake_probes)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.start_proxy_process",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("proxy should not start after fail-fast probe")),
+    )
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_omp_task",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("omp should not run after fail-fast probe")),
+    )
+
+    result = run_pair(config, pair, tmp_path, context=context)
+
+    assert result["ok"] is False
+    assert result["failures"][0] == {"phase": "api_probe_gate", "failed_probes": ["json_object"]}
+    assert result["omp_results"] == []
+    assert managed.stopped is True
+
+
+def test_run_pair_stops_omp_after_fail_fast_task_failure(monkeypatch, tmp_path):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
+    context = PairRunContext(
+        task_names=("read_value", "edit_file"),
+        probe_names=(),
+        fail_fast_tasks=("read_value",),
+    )
+    managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
+    omp_calls = []
+
+    monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed.pop(0))
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.wait_for_http",
+        lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
+    )
+    monkeypatch.setattr("benchmarks.run_bench.run_direct_api_probes", lambda *args, **kwargs: [])
+    monkeypatch.setattr("benchmarks.run_bench.patch_omp_config", lambda **kwargs: {"backup_path": "backup"})
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_omp_task",
+        lambda **kwargs: omp_calls.append(kwargs)
+        or {
+            "engine": pair.engine.name,
+            "model": pair.model.name,
+            "task": kwargs["task_name"],
+            "ok": False,
+            "parsed": {"tool_execution_count": 0, "tool_names": []},
+            "validation": {"ok": False},
+        },
+    )
+
+    result = run_pair(config, pair, tmp_path, context=context)
+
+    assert result["ok"] is False
+    assert [call["task_name"] for call in omp_calls] == ["read_value"]
+    assert result["failures"] == [{"phase": "omp_task_gate", "failed_tasks": ["read_value"]}]
+    assert [item["task"] for item in result["omp_results"]] == ["read_value"]
+
+
+def test_run_pair_records_process_resource_metrics(monkeypatch, tmp_path):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
+    context = PairRunContext(task_names=(), probe_names=())
+    managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
+    phases = []
+
+    def fake_sample(processes, phase):
+        phases.append((phase, [process.name for process in processes]))
+        return [
+            {
+                "phase": phase,
+                "process": process.name,
+                "pid": getattr(process.process, "pid", None),
+                "rss_bytes": 1024,
+                "rss_mb": 0.001,
+                "ok": True,
+            }
+            for process in processes
+        ]
+
+    monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed.pop(0))
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.wait_for_http",
+        lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
+    )
+    monkeypatch.setattr("benchmarks.run_bench.sample_process_resource_metrics", fake_sample)
+    monkeypatch.setattr("benchmarks.run_bench.run_direct_api_probes", lambda *args, **kwargs: [])
+    monkeypatch.setattr("benchmarks.run_bench.patch_omp_config", lambda **kwargs: {"backup_path": "backup"})
+
+    result = run_pair(config, pair, tmp_path, context=context)
+
+    assert result["ok"] is True
+    assert [phase for phase, _names in phases] == ["engine_startup", "api_probes", "proxy_startup", "omp_tasks"]
+    assert result["resource_metrics"][0]["phase"] == "engine_startup"
+    assert result["resource_metrics"][-1]["phase"] == "omp_tasks"
+
+
 def test_run_pair_treats_exited_proxy_as_proxy_startup_failure(monkeypatch, tmp_path):
     config = load_benchmark_config(Path("configs/engines.yml"))
     pair = config.engine_model_pairs()[0]
@@ -408,6 +874,7 @@ def test_run_pair_treats_exited_proxy_as_proxy_startup_failure(monkeypatch, tmp_
         return item
 
     monkeypatch.setattr("benchmarks.run_bench.start_process", fake_start_process)
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
     monkeypatch.setattr(
         "benchmarks.run_bench.wait_for_http",
         lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
@@ -437,6 +904,7 @@ def test_run_pair_cleanup_error_makes_pair_fail(monkeypatch, tmp_path):
     managed = _FakeManaged("engine", stop_error=RuntimeError("stop failed"))
 
     monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed)
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
     monkeypatch.setattr(
         "benchmarks.run_bench.wait_for_http",
         lambda url, timeout_seconds, **kwargs: {"ok": False, "url": url, "error": "not ready"},
@@ -479,6 +947,41 @@ def test_main_returns_nonzero_when_any_pair_fails(monkeypatch, tmp_path):
     assert (tmp_path / "raw" / "run-1" / f"{pair.engine.name}-{pair.model.name}.json").is_file()
 
 
+def test_main_cleans_engine_cache_before_baseline_pairs(monkeypatch, tmp_path):
+    project_root = tmp_path / "project"
+    report_root = tmp_path / "reports"
+    stale_cache = project_root / ".cache" / "engines" / "baseline-profile" / "xdg" / "cache.bin"
+    model_cache = project_root / ".cache" / "huggingface" / "hub" / "model" / "weights.safetensors"
+    stale_cache.parent.mkdir(parents=True)
+    model_cache.parent.mkdir(parents=True)
+    stale_cache.write_text("stale")
+    model_cache.write_text("weights")
+    config = replace(load_benchmark_config(Path("configs/engines.yml")), report_root=report_root)
+    pair = config.engine_model_pairs()[0]
+
+    monkeypatch.setenv("PROJECT_ROOT", str(project_root))
+    monkeypatch.setattr("benchmarks.run_bench.load_benchmark_config", lambda path: config)
+    monkeypatch.setattr("benchmarks.run_bench.build_run_id", lambda: "run-1")
+    monkeypatch.setattr("benchmarks.run_bench.filter_pairs", lambda pairs, model_filter: [pair])
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_pair",
+        lambda config, pair, run_root: {
+            "engine": pair.engine.name,
+            "model": pair.model.name,
+            "api_results": [],
+            "omp_results": [],
+            "ok": True,
+        },
+    )
+    monkeypatch.setattr("benchmarks.run_bench.write_summary", lambda report_root, summary: {})
+
+    exit_code = main(["--config", "configs/engines.yml"])
+
+    assert exit_code == 0
+    assert not stale_cache.exists()
+    assert model_cache.read_text() == "weights"
+
+
 class _FakeManaged:
     def __init__(self, name, returncode=None, stop_error=None):
         self.name = name
@@ -498,6 +1001,7 @@ class _FakeManaged:
 class _FakeProcess:
     def __init__(self, returncode):
         self.returncode = returncode
+        self.pid = 12345
 
     def poll(self):
         return self.returncode

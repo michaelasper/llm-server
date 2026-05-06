@@ -29,14 +29,14 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         lines += [
             "## Experiment Profile Rankings",
             "",
-            "| Rank | Profile | Engine | Model | Score | Reliability | Tool Behavior | Speed | Resource Behavior |",
-            "|---:|---|---|---|---:|---:|---:|---:|---:|",
+            "| Rank | Profile | Engine | Model | Score | Reliability | Tool Behavior | Speed | Resource Behavior | OK | Promotable |",
+            "|---:|---|---|---|---:|---:|---:|---:|---:|---|---|",
         ]
         for rank, item in enumerate(_ranked_profile_scores(profile_scores), start=1):
             score = _dict(item.get("score"))
             buckets = _dict(score.get("buckets"))
             lines.append(
-                "| {rank} | {profile} | {engine} | {model} | {total} | {reliability} | {tools} | {speed} | {resource} |".format(
+                "| {rank} | {profile} | {engine} | {model} | {total} | {reliability} | {tools} | {speed} | {resource} | {ok} | {promotable} |".format(
                     rank=rank,
                     profile=_cell(item.get("profile")),
                     engine=_cell(item.get("engine")),
@@ -46,6 +46,8 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
                     tools=_format_number(buckets.get("tool_behavior")),
                     speed=_format_number(buckets.get("speed")),
                     resource=_format_number(buckets.get("resource_behavior")),
+                    ok=_cell(item.get("ok")),
+                    promotable=_cell(_profile_score_promotable(item)),
                 )
             )
         lines.append("")
@@ -170,7 +172,16 @@ def _omp_separator(has_profiles: bool) -> str:
 
 
 def _ranked_profile_scores(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return sorted(items, key=lambda item: _dict(item.get("score")).get("total", 0), reverse=True)
+    return sorted(items, key=_profile_score_sort_key)
+
+
+def _profile_score_sort_key(item: dict[str, Any]) -> tuple[bool, float]:
+    total = _dict(item.get("score")).get("total", 0)
+    return (not _profile_score_promotable(item), -float(total if isinstance(total, (int, float)) else 0.0))
+
+
+def _profile_score_promotable(item: dict[str, Any]) -> bool:
+    return item.get("ok") is True
 
 
 def _snake_result(item: dict[str, Any]) -> str:

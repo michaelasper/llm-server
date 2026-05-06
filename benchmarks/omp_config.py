@@ -5,7 +5,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import yaml
 
@@ -23,6 +23,9 @@ class OmpProviderEntry:
     base_url: str
     served_model: str | None = None
     provider_name: str | None = None
+    context_window: int | None = None
+    max_tokens: int | None = None
+    compat_overrides: Mapping[str, Any] | None = None
 
     def __getitem__(self, index: int) -> object:
         return (self.engine, self.model, self.base_url)[index]
@@ -42,24 +45,30 @@ def build_provider_config(
     base_url: str,
     *,
     served_model: str | None = None,
+    context_window: int | None = None,
+    max_tokens: int | None = None,
+    compat_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     served_model_name = served_model or engine.served_model_name(model)
+    compat = {
+        "supportsDeveloperRole": False,
+        "supportsReasoningEffort": False,
+        "maxTokensField": "max_tokens",
+    }
+    if compat_overrides:
+        compat.update(dict(compat_overrides))
     return {
         "baseUrl": base_url,
         "api": "openai-completions",
         "auth": "none",
-        "compat": {
-            "supportsDeveloperRole": False,
-            "supportsReasoningEffort": False,
-            "maxTokensField": "max_tokens",
-        },
+        "compat": compat,
         "models": [
             {
                 "id": served_model_name,
                 "name": f"{engine.name} {model.name}",
                 "input": ["text"],
-                "contextWindow": model.context_window,
-                "maxTokens": 4096,
+                "contextWindow": context_window or model.context_window,
+                "maxTokens": max_tokens or 4096,
             }
         ],
     }
@@ -90,6 +99,7 @@ def patch_omp_config(
     models_path: Path = OMP_MODELS_PATH,
     backup_root: Path = Path("backups/omp"),
     diff_root: Path = Path("reports/benchmarks"),
+    settings_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     before_config = config_path.read_text() if config_path.exists() else ""
@@ -100,6 +110,7 @@ def patch_omp_config(
     providers = _mapping_setting(models_data, "providers")
     enabled = _list_setting(config_data, "enabledModels")
     order = _list_setting(config_data, "modelProviderOrder")
+    _apply_benchmark_settings(config_data, settings_overrides=settings_overrides)
 
     for raw_entry in entries:
         entry = _normalize_entry(raw_entry)
@@ -111,7 +122,15 @@ def patch_omp_config(
         _remove_legacy_short_model(providers.get(provider_name), model.name)
         providers[provider_name] = _merge_provider_model(
             existing=providers.get(provider_name),
-            provider=build_provider_config(engine, model, entry.base_url, served_model=served_model),
+            provider=build_provider_config(
+                engine,
+                model,
+                entry.base_url,
+                served_model=served_model,
+                context_window=entry.context_window,
+                max_tokens=entry.max_tokens,
+                compat_overrides=entry.compat_overrides,
+            ),
         )
 
         enabled_model = f"{provider_name}/{served_model}"
@@ -145,6 +164,28 @@ def patch_omp_config(
         "config_diff_path": str(config_diff_path),
         "models_diff_path": str(models_diff_path),
     }
+
+
+def _apply_benchmark_settings(data: dict[str, Any], *, settings_overrides: Mapping[str, Any] | None) -> None:
+    # OMP 14.7 defaults read() to structural code summaries. Keep historical
+    # benchmark behavior unless a profile explicitly opts into the new setting.
+    _set_dotted_setting(data, "read.summarize.enabled", False)
+    for key, value in (settings_overrides or {}).items():
+        _set_dotted_setting(data, str(key), value)
+
+
+def _set_dotted_setting(data: dict[str, Any], key: str, value: Any) -> None:
+    parts = [part for part in key.split(".") if part]
+    if not parts:
+        return
+    current = data
+    for part in parts[:-1]:
+        child = current.get(part)
+        if not isinstance(child, dict):
+            child = {}
+            current[part] = child
+        current = child
+    current[parts[-1]] = value
 
 
 def _normalize_entry(entry: tuple[EngineConfig, ModelConfig, str] | OmpProviderEntry) -> OmpProviderEntry:
