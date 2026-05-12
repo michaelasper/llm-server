@@ -1,12 +1,33 @@
 import json
+import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import yaml
 
 from benchmarks.config import EngineConfig, ModelConfig
 from benchmarks.omp_config import OmpProviderEntry, build_provider_config, capture_omp_config, patch_omp_config, restore_omp_config
-from benchmarks.omp_runner import parse_omp_json_output, run_omp_task, run_omp_task_with_retries
+from benchmarks.omp_runner import (
+    _OmpSubprocessResult,
+    _run_omp_subprocess,
+    parse_omp_json_output,
+    run_omp_task,
+    run_omp_task_with_retries,
+)
+
+
+def _omp_result(stdout: str, *, stderr: str = "", returncode: int = 0) -> _OmpSubprocessResult:
+    return _OmpSubprocessResult(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def _pid_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def test_build_provider_config_contains_openai_completion_provider():
@@ -216,6 +237,299 @@ def test_parse_omp_json_output_dedupes_paired_tool_lifecycle_events():
 
     assert parsed["tool_execution_count"] == 1
     assert parsed["tool_names"] == ["read"]
+
+
+def test_parse_omp_json_output_reads_omp_message_tool_calls():
+    output = "\n".join(
+        [
+            json.dumps(
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {"type": "toolCall", "id": "call_1", "name": "read", "arguments": {"path": "app.py"}},
+                            {
+                                "type": "toolCall",
+                                "id": "call_2",
+                                "name": "bash",
+                                "arguments": {"command": "python -m pytest"},
+                            },
+                        ],
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "toolResult",
+                        "toolCallId": "call_2",
+                        "toolName": "bash",
+                        "content": [{"type": "text", "text": "1 passed"}],
+                        "isError": False,
+                    },
+                }
+            ),
+        ]
+    )
+
+    parsed = parse_omp_json_output(output)
+
+    assert parsed["tool_execution_count"] == 2
+    assert parsed["tool_names"] == ["read", "bash"]
+
+
+def test_parse_omp_json_output_detects_repeated_failed_tool_call_loop():
+    events = []
+    for index in range(3):
+        call_id = f"call_{index}"
+        events.extend(
+            [
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "toolCall",
+                                "id": call_id,
+                                "name": "bash",
+                                "arguments": {"command": "sed -i '' 's/RETRY_LIMIT = 1/RETRY_LIMIT = 5/' app/settings.py"},
+                            }
+                        ],
+                    },
+                },
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "toolResult",
+                        "toolCallId": call_id,
+                        "toolName": "bash",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": (
+                                    "Blocked: Use the `edit` tool instead of sed -i.\n\n"
+                                    "Original command: sed -i '' 's/RETRY_LIMIT = 1/RETRY_LIMIT = 5/' app/settings.py"
+                                ),
+                            }
+                        ],
+                        "isError": True,
+                    },
+                },
+            ]
+        )
+    output = "\n".join(json.dumps(event) for event in events)
+
+    parsed = parse_omp_json_output(output, tool_loop_threshold=3)
+
+    assert parsed["tool_execution_count"] == 3
+    assert parsed["tool_names"] == ["bash", "bash", "bash"]
+    assert parsed["tool_loop"] == {
+        "detected": True,
+        "repeat_count": 3,
+        "threshold": 3,
+        "tool_name": "bash",
+        "arguments_excerpt": "{\"command\":\"sed -i '' 's/RETRY_LIMIT = 1/RETRY_LIMIT = 5/' app/settings.py\"}",
+        "error_excerpt": (
+            "Blocked: Use the `edit` tool instead of sed -i. Original command: sed -i '' "
+            "'s/RETRY_LIMIT = 1/RETRY_LIMIT = 5/' app/settings.py"
+        ),
+    }
+
+
+def test_parse_omp_json_output_dedupes_agent_end_tool_results_before_loop_detection():
+    failed_messages = []
+    for index in range(3):
+        call_id = f"call_{index}"
+        failed_messages.extend(
+            [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "toolCall",
+                            "id": call_id,
+                            "name": "edit",
+                            "arguments": {
+                                "input": "@3\nRETRY_LIMIT = 1\n3bp\nRETRY_LIMIT = 5\n3bp",
+                                "processPrompt": "edit",
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "toolResult",
+                    "toolCallId": call_id,
+                    "toolName": "edit",
+                    "content": [{"type": "text", "text": "line 1: unrecognized op. Got \"RETRY_LIMIT = 1\"."}],
+                    "isError": True,
+                },
+            ]
+        )
+    final_message = {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "**Result:** 1 passed, 0 failed."}],
+        "stopReason": "stop",
+    }
+    events = [{"type": "message", "message": message} for message in failed_messages]
+    events.append({"type": "message_end", "message": final_message})
+    events.append({"type": "agent_end", "messages": [*failed_messages, final_message]})
+    output = "\n".join(json.dumps(event) for event in events)
+
+    parsed = parse_omp_json_output(output)
+
+    assert "tool_loop" not in parsed
+    assert parsed["final_text"] == "**Result:** 1 passed, 0 failed."
+
+
+def test_parse_omp_json_output_classifies_similar_failed_tool_calls_without_progress():
+    edit_inputs = [
+        "@calculator.py\n- return a - b\n+ return a + b",
+        "@calculator.py\nreturn a - b\n=>\nreturn a + b",
+        "@calculator.py\n@@\n- return a - b\n+ return a + b",
+    ]
+    events = []
+    for index, edit_input in enumerate(edit_inputs):
+        call_id = f"call_{index}"
+        events.extend(
+            [
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "toolCall",
+                                "id": call_id,
+                                "name": "edit",
+                                "arguments": {"input": edit_input},
+                            }
+                        ],
+                    },
+                },
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "toolResult",
+                        "toolCallId": call_id,
+                        "toolName": "edit",
+                        "content": [{"type": "text", "text": "Error: unrecognized edit operation"}],
+                        "isError": True,
+                    },
+                },
+            ]
+        )
+    output = "\n".join(json.dumps(event) for event in events)
+
+    parsed = parse_omp_json_output(output)
+
+    assert "tool_loop" not in parsed
+    assert parsed["tool_loop_classifier"]["detected"] is True
+    assert parsed["tool_loop_classifier"]["classifier"] == "similar_failed_tool_args"
+    assert parsed["tool_loop_classifier"]["tool_name"] == "edit"
+    assert parsed["tool_loop_classifier"]["repeat_count"] == 3
+    assert parsed["tool_loop_classifier"]["successful_tool_results_in_window"] == 0
+    assert parsed["tool_loop_classifier"]["average_similarity"] >= 0.75
+
+
+def test_parse_omp_json_output_does_not_classify_recovered_tool_failures():
+    events = []
+    edit_inputs = [
+        "@calculator.py\n- return a - b\n+ return a + b",
+        "@calculator.py\nreturn a - b\n=>\nreturn a + b",
+        "@calculator.py\n@@\n- return a - b\n+ return a + b",
+    ]
+    for index, edit_input in enumerate(edit_inputs):
+        call_id = f"call_{index}"
+        events.extend(
+            [
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "toolCall",
+                                "id": call_id,
+                                "name": "edit",
+                                "arguments": {"input": edit_input},
+                            }
+                        ],
+                    },
+                },
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "toolResult",
+                        "toolCallId": call_id,
+                        "toolName": "edit",
+                        "content": [{"type": "text", "text": "Error: unrecognized edit operation"}],
+                        "isError": True,
+                    },
+                },
+            ]
+        )
+    events.extend(
+        [
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "toolCall",
+                            "id": "call_success",
+                            "name": "edit",
+                            "arguments": {"input": "@calculator.py\n= 2ab..2ab\n~ return a + b"},
+                        }
+                    ],
+                },
+            },
+            {
+                "type": "message",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "call_success",
+                    "toolName": "edit",
+                    "content": [{"type": "text", "text": "Edited calculator.py"}],
+                    "isError": False,
+                },
+            },
+        ]
+    )
+    output = "\n".join(json.dumps(event) for event in events)
+
+    parsed = parse_omp_json_output(output)
+
+    assert "tool_loop_classifier" not in parsed
+
+
+def test_run_omp_subprocess_kills_process_group_on_timeout(tmp_path: Path):
+    child_pid_path = tmp_path / "child.pid"
+    child_code = "import time; time.sleep(60)"
+    parent_code = (
+        "import pathlib, subprocess, sys, time; "
+        "child = subprocess.Popen([sys.executable, '-c', sys.argv[2]]); "
+        "pathlib.Path(sys.argv[1]).write_text(str(child.pid)); "
+        "time.sleep(60)"
+    )
+
+    result = _run_omp_subprocess(
+        [sys.executable, "-c", parent_code, str(child_pid_path), child_code],
+        cwd=tmp_path,
+        timeout_seconds=0.2,
+    )
+
+    assert result.error is not None
+    assert type(result.error).__name__ == "TimeoutExpired"
+    assert child_pid_path.exists()
+    child_pid = int(child_pid_path.read_text())
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and _pid_exists(child_pid):
+        time.sleep(0.05)
+    assert not _pid_exists(child_pid)
 
 
 def test_patch_omp_config_preserves_existing_settings_and_writes_backup_and_diff(tmp_path: Path):
@@ -443,6 +757,50 @@ def test_patch_omp_config_applies_provider_entry_overrides(tmp_path: Path):
     assert "bench-vllm-mlx-omp-profile/served-a3b" in patched["enabledModels"]
 
 
+def test_patch_omp_config_can_prioritize_provider_and_set_model_roles(tmp_path: Path):
+    config_path = tmp_path / "config.yml"
+    models_path = tmp_path / "models.yml"
+    backup_root = tmp_path / "backups"
+    diff_root = tmp_path / "diffs"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "enabledModels": ["openai/gpt-4.1"],
+                "modelProviderOrder": ["openai", "anthropic"],
+                "modelRoles": {"title": "openai/gpt-4.1:low"},
+            },
+            sort_keys=False,
+        )
+    )
+    engine = EngineConfig("vllm-mlx", "mlx", 8111, 8211, Path("engine"), ("serve",))
+    model = ModelConfig("qwen3.6-35b-a3b", "mlx-ref", 200000)
+
+    patch_omp_config(
+        entries=[
+            OmpProviderEntry(
+                engine=engine,
+                model=model,
+                base_url="http://127.0.0.1:8211/v1",
+                served_model="local-qwen35-vllm-200k",
+                provider_name="local-qwen35-vllm",
+                context_window=135168,
+                max_tokens=4096,
+            )
+        ],
+        config_path=config_path,
+        models_path=models_path,
+        backup_root=backup_root,
+        diff_root=diff_root,
+        model_roles={"default": "local-qwen35-vllm/local-qwen35-vllm-200k:low"},
+        prepend_provider_order=True,
+    )
+
+    patched = yaml.safe_load(config_path.read_text())
+    assert patched["modelProviderOrder"] == ["local-qwen35-vllm", "openai", "anthropic"]
+    assert patched["modelRoles"]["default"] == "local-qwen35-vllm/local-qwen35-vllm-200k:low"
+    assert patched["modelRoles"]["title"] == "openai/gpt-4.1:low"
+
+
 def test_patch_omp_config_uses_unique_backup_and_diff_paths_for_rapid_calls(tmp_path: Path):
     config_path = tmp_path / "config.yml"
     models_path = tmp_path / "models.yml"
@@ -539,16 +897,11 @@ def test_run_omp_task_uses_isolated_subprocess_arguments(monkeypatch, tmp_path: 
     model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
     calls = []
 
-    class Completed:
-        returncode = 0
-        stdout = json.dumps({"messages": [{"type": "final", "content": "delta-42"}]})
-        stderr = ""
-
     def fake_run(command, **kwargs):
         calls.append((command, kwargs))
-        return Completed()
+        return _omp_result(json.dumps({"messages": [{"type": "final", "content": "delta-42"}]}))
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_run)
 
     result = run_omp_task(
         engine=engine,
@@ -567,7 +920,7 @@ def test_run_omp_task_uses_isolated_subprocess_arguments(monkeypatch, tmp_path: 
     assert Path(result["session_dir"]).is_absolute()
     assert "bench-bench-engine/bench-engine-qwen3.5-4b" in command
     assert kwargs["cwd"] == (tmp_path / "workspaces" / "bench-engine-qwen3.5-4b" / "read_value").resolve()
-    assert kwargs["timeout"] == 30
+    assert kwargs["timeout_seconds"] == 30
     assert result["ok"] is True
 
 
@@ -576,16 +929,11 @@ def test_run_omp_task_applies_omp_cli_overrides(monkeypatch, tmp_path: Path):
     model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
     calls = []
 
-    class Completed:
-        returncode = 0
-        stdout = json.dumps({"messages": [{"type": "final", "content": "delta-42"}]})
-        stderr = ""
-
     def fake_run(command, **kwargs):
         calls.append(command)
-        return Completed()
+        return _omp_result(json.dumps({"messages": [{"type": "final", "content": "delta-42"}]}))
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_run)
 
     result = run_omp_task(
         engine=engine,
@@ -618,16 +966,11 @@ def test_run_omp_task_can_omit_thinking_flag(monkeypatch, tmp_path: Path):
     model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
     calls = []
 
-    class Completed:
-        returncode = 0
-        stdout = json.dumps({"messages": [{"type": "final", "content": "delta-42"}]})
-        stderr = ""
-
     def fake_run(command, **kwargs):
         calls.append(command)
-        return Completed()
+        return _omp_result(json.dumps({"messages": [{"type": "final", "content": "delta-42"}]}))
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_run)
 
     run_omp_task(
         engine=engine,
@@ -652,7 +995,7 @@ def test_run_omp_task_validates_workspace_fixtures_before_launch(monkeypatch, tm
 
     monkeypatch.setattr("benchmarks.omp_runner.create_task_workspace", broken_workspace)
     monkeypatch.setattr(
-        "benchmarks.omp_runner.subprocess.run",
+        "benchmarks.omp_runner._run_omp_subprocess",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("omp should not launch")),
     )
 
@@ -674,9 +1017,12 @@ def test_run_omp_task_returns_structured_result_on_timeout(monkeypatch, tmp_path
     model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
     def fake_subprocess_run(command, **kwargs):
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"], output="partial stdout", stderr="partial stderr")
+        error = subprocess.TimeoutExpired(
+            command, kwargs["timeout_seconds"], output="partial stdout", stderr="partial stderr"
+        )
+        return _OmpSubprocessResult(returncode=None, stdout="partial stdout", stderr="partial stderr", error=error)
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_subprocess_run)
 
     result = run_omp_task(
         engine=engine,
@@ -700,9 +1046,10 @@ def test_run_omp_task_returns_structured_result_when_omp_missing(monkeypatch, tm
     model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
     def fake_subprocess_run(command, **kwargs):
-        raise FileNotFoundError("omp")
+        error = FileNotFoundError("omp")
+        return _OmpSubprocessResult(returncode=None, stdout="", stderr=str(error), error=error)
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_subprocess_run)
 
     result = run_omp_task(
         engine=engine,
@@ -733,9 +1080,9 @@ def test_run_omp_task_accepts_bash_fact_without_bash_tool(monkeypatch, tmp_path:
                 },
             }
         )
-        return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+        return _omp_result(output)
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_subprocess_run)
 
     result = run_omp_task(
         engine=engine,
@@ -750,7 +1097,7 @@ def test_run_omp_task_accepts_bash_fact_without_bash_tool(monkeypatch, tmp_path:
     assert "missing_required_tools" not in result["validation"]
 
 
-def test_run_omp_task_requires_bash_tool_for_bash_sum_required(monkeypatch, tmp_path: Path):
+def test_run_omp_task_accepts_bash_sum_required_without_bash_tool(monkeypatch, tmp_path: Path):
     engine = EngineConfig("bench-engine", "mlx", 8111, 8211, Path("engine"), ("serve",))
     model = ModelConfig("qwen3.5-4b", "mlx-ref", 8192)
 
@@ -764,9 +1111,9 @@ def test_run_omp_task_requires_bash_tool_for_bash_sum_required(monkeypatch, tmp_
                 },
             }
         )
-        return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+        return _omp_result(output)
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_subprocess_run)
 
     result = run_omp_task(
         engine=engine,
@@ -776,9 +1123,9 @@ def test_run_omp_task_requires_bash_tool_for_bash_sum_required(monkeypatch, tmp_
         timeout_seconds=30,
     )
 
-    assert result["ok"] is False
-    assert result["validation"]["ok"] is False
-    assert result["validation"]["missing_required_tools"] == ["bash"]
+    assert result["ok"] is True
+    assert result["validation"]["ok"] is True
+    assert "missing_required_tools" not in result["validation"]
 
 
 def test_run_omp_task_with_retries_uses_clean_attempt_workspaces(monkeypatch, tmp_path: Path):
@@ -791,9 +1138,9 @@ def test_run_omp_task_with_retries_uses_clean_attempt_workspaces(monkeypatch, tm
         calls.append((command, kwargs))
         final_text = outputs.pop(0)
         output = json.dumps({"messages": [{"type": "final", "content": final_text}]})
-        return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+        return _omp_result(output)
 
-    monkeypatch.setattr("benchmarks.omp_runner.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("benchmarks.omp_runner._run_omp_subprocess", fake_subprocess_run)
 
     result = run_omp_task_with_retries(
         engine=engine,

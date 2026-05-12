@@ -54,6 +54,37 @@ Check installed server versions:
 mise run server-versions
 ```
 
+## Production Local Server
+
+`configs/production.yml` turns the benchmark evidence into a day-to-day local server preset. The default is `qwen35-vllm-200k`: vllm-mlx serving Qwen3.6 35B A3B with a 200K server window, Qwen thinking disabled at the chat template, the proxy heartbeat enabled, AST tools enabled for full OMP sessions, `edit.mode=replace` as the text fallback, and OMP advertising a conservative 135K context window for agentic tool prompts.
+
+Start, inspect, smoke test, and stop the default local server:
+
+```bash
+mise run prod-start
+mise run prod-status
+mise run prod-smoke
+mise run prod-stop
+```
+
+`prod-start` installs the local provider into `~/.omp/agent/models.yml`, moves it to the front of `modelProviderOrder`, and sets `modelRoles.default` to `local-qwen35-vllm/local-qwen35-vllm-200k:low`. OMP backups and diffs are written under `backups/omp/` and `reports/local-server/`.
+
+Preload the promoted model into the shared Hugging Face cache when you want the first launch to avoid model-download work:
+
+```bash
+mise run prod-models
+```
+
+All presets isolate engine runtime state under `.cache/engines/<preset>/`, while model weights stay shared under `.cache/huggingface/`. That keeps engine caches switchable without duplicate model downloads.
+
+Switch presets with the local server CLI:
+
+```bash
+${BENCH_VENV}/bin/python -m benchmarks.local_server render --preset qwen35-vllm-135k
+${BENCH_VENV}/bin/python -m benchmarks.local_server start --preset qwen35-rapid-32k
+${BENCH_VENV}/bin/python -m benchmarks.local_server start --preset qwen35-omlx-200k
+```
+
 ## Running Benchmarks
 
 Run the baseline matrix:
@@ -68,11 +99,31 @@ Run the 4B baseline smoke:
 mise run bench-4b
 ```
 
+Run the staged `michaelasper/kir-ai` bring-up from `origin/main` without touching
+the local `~/source/kir-ai` checkout:
+
+```bash
+mise run bench-kir-ai-smoke
+mise run bench-kir-ai-adversarial-chat
+mise run bench-kir-ai-omp-smoke
+```
+
+The direct smoke exports `../kir-ai` at `origin/main` into
+`.cache/kir-ai/origin-main`, starts `llm-engine serve` with
+`--deterministic-test-backend`, and runs no OMP tasks. The adversarial chat lane
+now starts a local `mlx_lm.server` sidecar for cached
+`mlx-community/Qwen3.6-27B-4bit` weights and points Kir at that real
+inference backend before running the fresh seeded multi-turn direct-chat probe.
+The OMP smoke is the first proxy-backed workflow. Details are in
+[docs/kir-ai-benchmarking.md](docs/kir-ai-benchmarking.md).
+
 Run inference tuning experiments:
 
 ```bash
 mise run bench-vllm-mlx-tool-compliance-gate
 mise run bench-vllm-mlx-qwen35-repair-loop-gate
+mise run bench-vllm-mlx-qwen-quality-gate
+mise run bench-vllm-mlx-qwen-prefill-shape-gate
 mise run bench-omlx-large-gate
 mise run bench-omlx-cache-lifecycle-gate
 mise run bench-mlx-long-agentic-gate
@@ -88,6 +139,8 @@ Detached variants are available for long-running experiments:
 ```bash
 mise run bench-vllm-mlx-tool-compliance-gate-bg
 mise run bench-vllm-mlx-qwen35-repair-loop-gate-bg
+mise run bench-vllm-mlx-qwen-quality-gate-bg
+mise run bench-vllm-mlx-qwen-prefill-shape-gate-bg
 mise run bench-omlx-large-gate-bg
 mise run bench-omlx-cache-lifecycle-gate-bg
 mise run bench-mlx-long-agentic-gate-bg
@@ -106,7 +159,13 @@ mise run bench-rapid-prefix-cache-debug-bg
 
 `bench-rapid-0615-context-gate-bg` upgrades Rapid-MLX, then runs a Qwen 35B A3B 135K context gate comparing the promoted KV4 cache profile against TurboQuant paged-cache and pin-system controls.
 
+`bench-rapid-pflash-ttft-gate-bg` upgrades Rapid-MLX, then runs a Qwen3.6 27B dense and 35B A3B 135K control-vs-PFlash gate. It is intentionally direct-probe heavy: streaming recall and JSON probes exercise no-tool long prompts, with one required-tool probe to confirm the current PFlash skip-on-tools limitation.
+
 `bench-vllm-mlx-qwen35-repair-loop-gate-bg` upgrades vllm-mlx first, then runs a narrow Qwen 35B A3B repo-repair gate: 135K control, exact 200K frontier control, repo-first isolation, 200K server with 135K OMP advertisement, and a qwen3_coder parser risk profile.
+
+`bench-vllm-mlx-qwen-quality-gate-bg` runs a matched vllm-mlx Qwen 27B dense versus Qwen 35B A3B gate at 135K and 200K. It emphasizes correctness-heavy OMP tasks, including code reads, state tracking, required bash, edits, repair, and deep 96K repair, so the comparison is closer to time-to-correct-agent-result than raw token speed.
+
+`bench-vllm-mlx-qwen-prefill-shape-gate-bg` runs a 135K prefill-shape comparison for Qwen 27B dense and Qwen 35B A3B. It compares full OMP surface against a minimal read/bash/edit/grep/find surface, and includes a single-session multi-step task to separate repeated cold-prefill cost from long-lived agent behavior.
 
 `bench-omp147-read-summary-gate-bg` compares OMP 14.7 `read.summarize.enabled` off vs on across vllm-mlx 135K/200K, llama.cpp 135K, and oMLX 135K Qwen 35B A3B profiles. It uses exact code-read and code-edit tasks to catch summary-related regressions before the overnight stack.
 

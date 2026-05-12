@@ -6,7 +6,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from benchmarks.processes import (
     wait_for_http,
 )
 from benchmarks.run_bench import benchmark_environment
+from benchmarks.utils import optional_float, optional_int
 
 
 DEFAULT_MODE = "llamacpp-mtp-pr-prompts"
@@ -206,7 +207,7 @@ def run_prompt_case(
             response = client.post(f"{base_url.rstrip('/')}/completion", json=payload)
             response.raise_for_status()
             data = response.json()
-    except Exception as exc:
+    except (httpx.HTTPError, OSError) as exc:
         return {
             "name": prompt_case.name,
             "ok": False,
@@ -215,10 +216,10 @@ def run_prompt_case(
         }
 
     timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
-    predicted_n = _optional_int(timings.get("predicted_n"))
-    predicted_per_second = _optional_float(timings.get("predicted_per_second"))
-    draft_n = _optional_int(timings.get("draft_n")) or 0
-    draft_n_accepted = _optional_int(timings.get("draft_n_accepted")) or 0
+    predicted_n = optional_int(timings.get("predicted_n"))
+    predicted_per_second = optional_float(timings.get("predicted_per_second"))
+    draft_n = optional_int(timings.get("draft_n")) or 0
+    draft_n_accepted = optional_int(timings.get("draft_n_accepted")) or 0
     return {
         "name": prompt_case.name,
         "ok": predicted_n is not None and predicted_per_second is not None,
@@ -252,13 +253,13 @@ def compare_profiles(profile_results: list[dict[str, Any]]) -> list[dict[str, An
     if baseline is None:
         return []
     baseline_aggregate = baseline.get("aggregate") if isinstance(baseline.get("aggregate"), dict) else {}
-    baseline_wall = _optional_float(baseline_aggregate.get("wall_s_total"))
+    baseline_wall = optional_float(baseline_aggregate.get("wall_s_total"))
     comparisons: list[dict[str, Any]] = []
     for item in profile_results:
         if item["profile"] == "baseline":
             continue
         aggregate = item.get("aggregate") if isinstance(item.get("aggregate"), dict) else {}
-        wall = _optional_float(aggregate.get("wall_s_total"))
+        wall = optional_float(aggregate.get("wall_s_total"))
         comparisons.append(
             {
                 "profile": item["profile"],
@@ -522,22 +523,9 @@ def _failed_prompt_names(results: list[dict[str, Any]]) -> list[str]:
     return [str(item.get("name")) for item in results if not item.get("ok")]
 
 
-def _optional_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _optional_float(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
 
 def _display_number(value: Any) -> str:
-    numeric = _optional_float(value)
+    numeric = optional_float(value)
     if numeric is None:
         return ""
     return f"{numeric:.4g}"

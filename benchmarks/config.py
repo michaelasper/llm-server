@@ -6,6 +6,11 @@ from typing import Any
 
 import yaml
 
+from benchmarks.utils import optional_string_coerce, require_mapping
+
+
+DEFAULT_REPORT_ROOT = Path("reports/benchmarks")
+
 
 @dataclass(frozen=True)
 class RequestDefaults:
@@ -142,20 +147,15 @@ class BenchmarkConfig:
         return pairs
 
 
-def _require_mapping(value: Any, label: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ValueError(f"{label} must be a mapping")
-    return value
-
-
 def load_benchmark_config(path: Path) -> BenchmarkConfig:
-    data = _require_mapping(yaml.safe_load(path.read_text()), str(path))
-    defaults_data = _require_mapping(data["request_defaults"], "request_defaults")
+    data = require_mapping(yaml.safe_load(path.read_text()), str(path))
+    defaults_data = require_mapping(data["request_defaults"], "request_defaults")
     models = _load_models(data["models"])
     large_models = _load_models(data.get("large_models", []))
     experiment_models = _load_models(data.get("experiment_models", []))
     engines = _load_engines(data["engines"])
     experiment_engines = _load_engines(data.get("experiment_engines", []))
+    _validate_no_port_collisions((*engines, *experiment_engines))
     return BenchmarkConfig(
         report_root=Path(data["report_root"]),
         host=data["host"],
@@ -173,25 +173,31 @@ def load_benchmark_config(path: Path) -> BenchmarkConfig:
     )
 
 
+def _validate_no_port_collisions(engines: tuple[EngineConfig, ...]) -> None:
+    port_map: dict[int, str] = {}
+    for engine in engines:
+        for port_label, port_value in [("engine_port", engine.port), ("proxy_port", engine.proxy_port)]:
+            if port_value in port_map:
+                raise ValueError(
+                    f"Port collision: {engine.name}.{port_label}={port_value} "
+                    f"conflicts with {port_map[port_value]}"
+                )
+            port_map[port_value] = f"{engine.name}.{port_label}"
+
+
 def _load_models(items: list[dict[str, Any]]) -> tuple[ModelConfig, ...]:
     return tuple(
         ModelConfig(
             name=item["name"],
-            mlx_ref=_optional_string(item.get("mlx_ref")),
+            mlx_ref=optional_string_coerce(item.get("mlx_ref")),
             context_window=int(item["context_window"]),
-            hf_ref=_optional_string(item.get("hf_ref")),
-            gguf_ref=_optional_string(item.get("gguf_ref")),
-            gguf_file=_optional_string(item.get("gguf_file")),
-            gguf_local_dir=_optional_string(item.get("gguf_local_dir")),
+            hf_ref=optional_string_coerce(item.get("hf_ref")),
+            gguf_ref=optional_string_coerce(item.get("gguf_ref")),
+            gguf_file=optional_string_coerce(item.get("gguf_file")),
+            gguf_local_dir=optional_string_coerce(item.get("gguf_local_dir")),
         )
         for item in items
     )
-
-
-def _optional_string(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
 
 
 def _load_engines(items: list[dict[str, Any]]) -> tuple[EngineConfig, ...]:
@@ -206,7 +212,7 @@ def _load_engines(items: list[dict[str, Any]]) -> tuple[EngineConfig, ...]:
             cwd=Path(item["cwd"]) if item.get("cwd") else None,
             normalize_message_content=bool(item.get("normalize_message_content", False)),
             normalize_system_messages=bool(item.get("normalize_system_messages", False)),
-            served_model_template=_optional_string(item.get("served_model_template")),
+            served_model_template=optional_string_coerce(item.get("served_model_template")),
         )
         for item in items
     )

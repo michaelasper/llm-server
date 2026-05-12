@@ -7,6 +7,7 @@ PROJECT_ROOT = "{{config_root}}"
 BENCH_VENV = "{{config_root}}/.venvs/bench"
 VLLM_MLX_VENV = "{{config_root}}/.venvs/vllm-mlx"
 RAPID_MLX_VENV = "{{config_root}}/.venvs/rapid-mlx"
+RAPID_MLX_SOURCE = "{{config_root}}/../Rapid-MLX"
 OMLX_VENV = "{{config_root}}/.venvs/omlx"
 SWIFTLM_DIR = "{{config_root}}/.cache/swiftlm/SwiftLM"
 LLAMA_CPP_DIR = "{{config_root}}/.cache/llama.cpp"
@@ -38,7 +39,8 @@ run = [
 description = "Install rapid-mlx into its isolated venv"
 run = [
   "uv venv ${RAPID_MLX_VENV} --python 3.12.6 --allow-existing",
-  "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx",
+  "test ! -d ${RAPID_MLX_SOURCE}/.git || uv pip install --python ${RAPID_MLX_VENV}/bin/python --reinstall-package rapid-mlx -e ${RAPID_MLX_SOURCE}",
+  "test -d ${RAPID_MLX_SOURCE}/.git || uv pip install --python ${RAPID_MLX_VENV}/bin/python --reinstall-package rapid-mlx rapid-mlx",
   "${RAPID_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('rapid-mlx ' + version('rapid-mlx'))\"",
 ]
 
@@ -75,7 +77,8 @@ depends = ["install-vllm-mlx", "install-rapid-mlx", "install-omlx", "install-swi
 description = "Upgrade Rapid-MLX in its isolated venv"
 run = [
   "uv venv ${RAPID_MLX_VENV} --python 3.12.6 --allow-existing",
-  "uv pip install --python ${RAPID_MLX_VENV}/bin/python --upgrade --refresh-package rapid-mlx rapid-mlx",
+  "test ! -d ${RAPID_MLX_SOURCE}/.git || uv pip install --python ${RAPID_MLX_VENV}/bin/python --reinstall-package rapid-mlx -e ${RAPID_MLX_SOURCE}",
+  "test -d ${RAPID_MLX_SOURCE}/.git || uv pip install --python ${RAPID_MLX_VENV}/bin/python --upgrade --refresh-package rapid-mlx --reinstall-package rapid-mlx rapid-mlx",
   "${RAPID_MLX_VENV}/bin/python -c \"from importlib.metadata import version; print('rapid-mlx ' + version('rapid-mlx'))\"",
 ]
 
@@ -150,6 +153,41 @@ run = "${BENCH_VENV}/bin/hf download unsloth/Qwen3.6-35B-A3B-GGUF Qwen3.6-35B-A3
 description = "Preload requested large MLX and GGUF artifacts"
 depends = ["models-large-mlx", "models-large-gguf"]
 
+[tasks.prod-models]
+description = "Preload the promoted production Qwen 35B MLX artifact into the shared Hugging Face cache"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit"
+
+[tasks.prod-render]
+description = "Render the production local server plan"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.local_server render"
+
+[tasks.prod-start]
+description = "Start the production local LLM server and install its OMP provider"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.local_server start"
+
+[tasks.prod-stop]
+description = "Stop the production local LLM server"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.local_server stop"
+
+[tasks.prod-status]
+description = "Show production local LLM server status"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.local_server status"
+
+[tasks.prod-omp]
+description = "Install the production local LLM provider into OMP without starting the server"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.local_server install-omp"
+
+[tasks.prod-smoke]
+description = "Run a production local LLM server OpenAI-compatible smoke test"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.local_server smoke"
+
 [tasks.bench]
 description = "Run the full benchmark matrix"
 depends = ["sync"]
@@ -164,6 +202,21 @@ run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines
 description = "Run the 4B-only benchmark matrix"
 depends = ["sync"]
 run = "${BENCH_VENV}/bin/python -m benchmarks.run_bench --config configs/engines.yml --model-filter qwen3.5-4b"
+
+[tasks.bench-kir-ai-smoke]
+description = "Run the direct API smoke benchmark against michaelasper/kir-ai origin/main"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode kir-ai-origin-main-smoke"
+
+[tasks.bench-kir-ai-adversarial-chat]
+description = "Run the adversarial multi-turn chat probe against michaelasper/kir-ai origin/main"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode kir-ai-origin-main-adversarial-chat"
+
+[tasks.bench-kir-ai-omp-smoke]
+description = "Run the first OMP workflow smoke against michaelasper/kir-ai origin/main"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode kir-ai-origin-main-omp-smoke"
 
 [tasks.bench-rapid-prefix-cache-debug]
 description = "Capture Rapid-MLX Qwen 35B prefix-cache DEBUG logs for issue #214"
@@ -191,6 +244,19 @@ description = "Launch the Rapid-MLX 0.6.15 Qwen 35B cache/tool compatibility can
 depends = ["sync"]
 run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-0615-cache-compat-gate -- mise run bench-rapid-0615-cache-compat-gate"
 
+[tasks.bench-rapid-0615-repo-config-repair-loop-gate]
+description = "Run the Rapid-MLX 0.6.15 Qwen 35B repo_config_repair loop repro"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-0615-repo-config-repair-loop-gate",
+]
+
+[tasks.bench-rapid-0615-repo-config-repair-loop-gate-bg]
+description = "Launch the Rapid-MLX 0.6.15 repo_config_repair loop repro detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-0615-repo-config-repair-loop-gate -- mise run bench-rapid-0615-repo-config-repair-loop-gate"
+
 [tasks.bench-rapid-0615-omp-compat-gate]
 description = "Run one Rapid-MLX 0.6.15 Qwen 35B OMP message-shape compatibility check"
 depends = ["sync", "upgrade-rapid"]
@@ -216,6 +282,43 @@ run = [
 description = "Launch the Rapid-MLX 0.6.15 135K context gate detached"
 depends = ["sync"]
 run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-0615-context-gate -- mise run bench-rapid-0615-context-gate"
+
+[tasks.bench-rapid-pflash-ttft-gate]
+description = "Run Rapid-MLX Qwen 27B/35B 135K control-vs-PFlash TTFT gate"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-27B-4bit",
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-pflash-ttft-gate",
+]
+
+[tasks.bench-rapid-pflash-ttft-gate-bg]
+description = "Launch the Rapid-MLX Qwen 35B PFlash TTFT gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-pflash-ttft-gate -- mise run bench-rapid-pflash-ttft-gate"
+
+[tasks.bench-rapid-pflash-agentic-stress-gate]
+description = "Run Rapid-MLX Qwen 35B 135K control-vs-PFlash agentic OMP stress"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode rapid-pflash-agentic-stress-gate",
+]
+
+[tasks.bench-rapid-pflash-agentic-stress-gate-bg]
+description = "Launch the Rapid-MLX Qwen 35B PFlash agentic stress detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name rapid-pflash-agentic-stress-gate -- mise run bench-rapid-pflash-agentic-stress-gate"
+
+[tasks.bench-speculative-tool-stress]
+description = "Run synthetic stress scenarios against Rapid-MLX speculative tool helper"
+depends = ["sync", "upgrade-rapid"]
+run = "PYTHONPATH=$PWD ${RAPID_MLX_VENV}/bin/python -m benchmarks.speculative_tool_stress --turns 12"
+
+[tasks.bench-speculative-tool-stress-bg]
+description = "Launch the speculative tool helper stress benchmark detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name speculative-tool-stress -- mise run bench-speculative-tool-stress"
 
 [tasks.bench-omlx-large-gate]
 description = "Run the reusable oMLX Qwen 35B A3B cache gate"
@@ -285,6 +388,113 @@ run = [
 description = "Launch the focused vllm-mlx Qwen 35B A3B repair-loop gate detached"
 depends = ["sync"]
 run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name vllm-mlx-qwen35-repair-loop-gate -- mise run bench-vllm-mlx-qwen35-repair-loop-gate"
+
+[tasks.bench-vllm-mlx-qwen-quality-gate]
+description = "Run matched vllm-mlx Qwen 27B dense vs Qwen 35B A3B correctness-heavy profiles"
+depends = ["sync"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-27B-4bit",
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-qwen-quality-gate",
+]
+
+[tasks.bench-vllm-mlx-qwen-quality-gate-bg]
+description = "Launch the matched vllm-mlx Qwen 27B vs 35B quality gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name vllm-mlx-qwen-quality-gate -- mise run bench-vllm-mlx-qwen-quality-gate"
+
+[tasks.bench-vllm-mlx-qwen-prefill-shape-gate]
+description = "Run Qwen 27B vs 35B full/minimal OMP prefill-shape profiles with a single-session task"
+depends = ["sync"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-27B-4bit",
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-qwen-prefill-shape-gate",
+]
+
+[tasks.bench-vllm-mlx-qwen-prefill-shape-gate-bg]
+description = "Launch the Qwen full/minimal OMP prefill-shape gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name vllm-mlx-qwen-prefill-shape-gate -- mise run bench-vllm-mlx-qwen-prefill-shape-gate"
+
+[tasks.bench-vllm-mlx-qwen35-minimal-confirm-gate]
+description = "Run focused Qwen 35B full/minimal confirmation profiles at 135K and 200K"
+depends = ["sync"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/Qwen3.6-35B-A3B-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode vllm-mlx-qwen35-minimal-confirm-gate",
+]
+
+[tasks.bench-vllm-mlx-qwen35-minimal-confirm-gate-bg]
+description = "Launch the focused Qwen 35B minimal-surface confirmation gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name vllm-mlx-qwen35-minimal-confirm-gate -- mise run bench-vllm-mlx-qwen35-minimal-confirm-gate"
+
+[tasks.bench-gpt-oss-120b-smoke]
+description = "Run GPT-OSS-120B 32K smoke profiles across vllm-mlx and rapid-mlx"
+depends = ["sync"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/gpt-oss-120b-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode gpt-oss-120b-smoke",
+]
+
+[tasks.bench-gpt-oss-120b-smoke-bg]
+description = "Launch the GPT-OSS-120B smoke gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name gpt-oss-120b-smoke -- mise run bench-gpt-oss-120b-smoke"
+
+[tasks.bench-gpt-oss-120b-parser-compat]
+description = "Run GPT-OSS-120B parser compatibility profiles across vllm-mlx and rapid-mlx"
+depends = ["sync"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/gpt-oss-120b-4bit",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode gpt-oss-120b-parser-compat",
+]
+
+[tasks.bench-gpt-oss-120b-parser-compat-bg]
+description = "Launch the GPT-OSS-120B parser compatibility gate detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name gpt-oss-120b-parser-compat -- mise run bench-gpt-oss-120b-parser-compat"
+
+[tasks.bench-mlx-granite-smoke]
+description = "Run Granite 4.1 30B MXFP4 compatibility smoke across MLX engines"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "${BENCH_VENV}/bin/hf download mlx-community/granite-4.1-30b-mxfp4",
+  "${BENCH_VENV}/bin/python -m benchmarks.omlx_setup --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-granite-smoke",
+  "${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-granite-smoke",
+]
+
+[tasks.bench-mlx-granite-smoke-bg]
+description = "Launch the Granite 4.1 30B MXFP4 compatibility smoke detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name mlx-granite-smoke -- mise run bench-mlx-granite-smoke"
+
+[tasks.bench-mlx-deepseek-v4-flash-smoke]
+description = "Run DeepSeek V4 Flash MXFP4 Rapid-MLX parser/thinking/KV smoke"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "zsh -lic 'if [[ -z \"${HF_TOKEN:-}${HUGGINGFACE_HUB_TOKEN:-}\" ]]; then echo \"HF token missing; set HF_TOKEN or HUGGINGFACE_HUB_TOKEN in ~/.zshrc\" >&2; exit 1; fi; ${BENCH_VENV}/bin/hf auth whoami; ${BENCH_VENV}/bin/hf download mlx-community/DeepSeek-V4-Flash-mxfp4'",
+  "zsh -lic '${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-deepseek-v4-flash-smoke'",
+]
+
+[tasks.bench-mlx-deepseek-v4-flash-smoke-bg]
+description = "Launch the DeepSeek V4 Flash MXFP4 compatibility smoke detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name mlx-deepseek-v4-flash-smoke -- mise run bench-mlx-deepseek-v4-flash-smoke"
+
+[tasks.bench-mlx-deepseek-v4-flash-repair-smoke]
+description = "Run DeepSeek V4 Flash MXFP4 direct API repair smoke across Rapid-MLX release variants"
+depends = ["sync", "upgrade-rapid"]
+run = [
+  "zsh -lic 'if [[ -z \"${HF_TOKEN:-}${HUGGINGFACE_HUB_TOKEN:-}\" ]]; then echo \"HF token missing; set HF_TOKEN or HUGGINGFACE_HUB_TOKEN in ~/.zshrc\" >&2; exit 1; fi; ${BENCH_VENV}/bin/hf auth whoami; ${BENCH_VENV}/bin/hf download mlx-community/DeepSeek-V4-Flash-mxfp4'",
+  "zsh -lic '${BENCH_VENV}/bin/python -m benchmarks.run_experiments --config configs/engines.yml --experiments configs/experiments.yml --mode mlx-deepseek-v4-flash-repair-smoke'",
+]
+
+[tasks.bench-mlx-deepseek-v4-flash-repair-smoke-bg]
+description = "Launch the DeepSeek V4 Flash MXFP4 direct API repair smoke detached"
+depends = ["sync"]
+run = "${BENCH_VENV}/bin/python -m benchmarks.launch_detached --name mlx-deepseek-v4-flash-repair-smoke -- mise run bench-mlx-deepseek-v4-flash-repair-smoke"
 
 [tasks.bench-omp147-read-summary-gate]
 description = "Run paired OMP 14.7 read-summary on/off profiles across Qwen 35B production contenders"

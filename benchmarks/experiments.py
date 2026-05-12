@@ -11,6 +11,10 @@ from benchmarks.task_quality import tool_efficiency_penalty
 import yaml
 
 from benchmarks.config import BenchmarkConfig, EngineConfig, EngineModelPair, ModelConfig
+from benchmarks.utils import (
+    as_dict, as_list_of_dicts, dedupe_tuple, mapping_or_empty, optional_float,
+    optional_int_strict, optional_string, require_mapping, string_tuple,
+)
 
 
 DEFAULT_BUCKET_WEIGHTS = {
@@ -53,6 +57,7 @@ class ExperimentMode:
     fail_fast_probes: tuple[str, ...] = ()
     fail_fast_tasks: tuple[str, ...] = ()
     request_timeout_seconds: int | None = None
+    proxy_stream_heartbeat_seconds: float | None = None
     post_task_probes: tuple[str, ...] = ()
     bonus_tasks: tuple[str, ...] = ()
     bonus_min_score: float | None = None
@@ -77,6 +82,7 @@ class ExperimentRun:
     fail_fast_probes: tuple[str, ...] = ()
     fail_fast_tasks: tuple[str, ...] = ()
     request_timeout_seconds: int | None = None
+    proxy_stream_heartbeat_seconds: float | None = None
     context_window: int | None = None
     env_overrides: Mapping[str, str] = field(default_factory=dict)
     omp_overrides: Mapping[str, Any] = field(default_factory=dict)
@@ -144,13 +150,14 @@ class ExperimentConfig:
                     command=command,
                     cache_namespace=profile.cache_namespace
                     or f"{pair.engine.name}-{pair.model.name}-{profile.name}",
-                    probes=_dedupe_tuple((*mode.probes, *profile.extra_probes)),
-                    post_task_probes=_dedupe_tuple((*mode.post_task_probes, *profile.post_task_probes)),
+                    probes=dedupe_tuple((*mode.probes, *profile.extra_probes)),
+                    post_task_probes=dedupe_tuple((*mode.post_task_probes, *profile.post_task_probes)),
                     tasks=profile.tasks or mode.tasks,
                     task_timeout_seconds=mode.task_timeout_seconds,
                     fail_fast_probes=mode.fail_fast_probes,
                     fail_fast_tasks=mode.fail_fast_tasks,
                     request_timeout_seconds=mode.request_timeout_seconds,
+                    proxy_stream_heartbeat_seconds=mode.proxy_stream_heartbeat_seconds,
                     context_window=profile.context_window,
                     env_overrides=profile.env_overrides,
                     omp_overrides=profile.omp_overrides,
@@ -187,45 +194,46 @@ class AnalyticsWriter:
 
 
 def load_experiment_config(path: Path) -> ExperimentConfig:
-    data = _require_mapping(yaml.safe_load(path.read_text()), str(path))
+    data = require_mapping(yaml.safe_load(path.read_text()), str(path))
     profiles = {
         name: ExperimentProfile(
             name=name,
-            engine=_optional_string(item.get("engine")),
-            command_overrides=_mapping_or_empty(item.get("command_overrides")),
+            engine=optional_string(item.get("engine")),
+            command_overrides=mapping_or_empty(item.get("command_overrides")),
             env_overrides=_string_mapping(item.get("env_overrides")),
             description=str(item.get("description", "")),
-            cache_namespace=_optional_string(item.get("cache_namespace")),
-            model_filters=_string_tuple(item.get("model_filters")),
-            context_window=_optional_int(item.get("context_window")),
-            extra_probes=_string_tuple(item.get("extra_probes")),
-            post_task_probes=_string_tuple(item.get("post_task_probes")),
-            tasks=_string_tuple(item.get("tasks")),
+            cache_namespace=optional_string(item.get("cache_namespace")),
+            model_filters=string_tuple(item.get("model_filters")),
+            context_window=optional_int_strict(item.get("context_window")),
+            extra_probes=string_tuple(item.get("extra_probes")),
+            post_task_probes=string_tuple(item.get("post_task_probes")),
+            tasks=string_tuple(item.get("tasks")),
             omp_overrides=_omp_overrides(item.get("omp_overrides")),
         )
-        for name, item in _require_mapping(data.get("profiles", {}), "profiles").items()
+        for name, item in require_mapping(data.get("profiles", {}), "profiles").items()
         if isinstance(item, dict)
     }
     run_modes = {
         name: ExperimentMode(
             name=name,
-            profiles=_string_tuple(item.get("profiles")),
-            engines=_string_tuple(item.get("engines")),
-            model_filters=_string_tuple(item.get("model_filters")),
-            probes=_string_tuple(item.get("probes")),
-            tasks=_string_tuple(item.get("tasks")),
+            profiles=string_tuple(item.get("profiles")),
+            engines=string_tuple(item.get("engines")),
+            model_filters=string_tuple(item.get("model_filters")),
+            probes=string_tuple(item.get("probes")),
+            tasks=string_tuple(item.get("tasks")),
             description=str(item.get("description", "")),
             task_timeout_seconds=int(item.get("task_timeout_seconds", 1800)),
-            fail_fast_probes=_string_tuple(item.get("fail_fast_probes")),
-            fail_fast_tasks=_string_tuple(item.get("fail_fast_tasks")),
-            request_timeout_seconds=_optional_int(item.get("request_timeout_seconds")),
-            post_task_probes=_string_tuple(item.get("post_task_probes")),
-            bonus_tasks=_string_tuple(item.get("bonus_tasks")),
-            bonus_min_score=_optional_float(item.get("bonus_min_score")),
+            fail_fast_probes=string_tuple(item.get("fail_fast_probes")),
+            fail_fast_tasks=string_tuple(item.get("fail_fast_tasks")),
+            request_timeout_seconds=optional_int_strict(item.get("request_timeout_seconds")),
+            proxy_stream_heartbeat_seconds=optional_float(item.get("proxy_stream_heartbeat_seconds")),
+            post_task_probes=string_tuple(item.get("post_task_probes")),
+            bonus_tasks=string_tuple(item.get("bonus_tasks")),
+            bonus_min_score=optional_float(item.get("bonus_min_score")),
             retry_attempts=max(1, int(item.get("retry_attempts", 1))),
             run_order=_run_order(item.get("run_order")),
         )
-        for name, item in _require_mapping(data.get("run_modes", {}), "run_modes").items()
+        for name, item in require_mapping(data.get("run_modes", {}), "run_modes").items()
         if isinstance(item, dict)
     }
     return ExperimentConfig(
@@ -240,14 +248,14 @@ def apply_command_overrides(command: list[str], overrides: Mapping[str, Any] | N
     if not overrides:
         return result
 
-    for arg in _string_tuple(overrides.get("remove_args")):
+    for arg in string_tuple(overrides.get("remove_args")):
         result = [item for item in result if item != arg]
 
-    upserts = _mapping_or_empty(overrides.get("upsert_args"))
+    upserts = mapping_or_empty(overrides.get("upsert_args"))
     for flag, value in upserts.items():
         result = _upsert_arg(result, str(flag), str(value))
 
-    result.extend(_string_tuple(overrides.get("append_args")))
+    result.extend(string_tuple(overrides.get("append_args")))
     return result
 
 
@@ -289,14 +297,14 @@ def _upsert_arg(command: list[str], flag: str, value: str) -> list[str]:
 
 def _score_reliability(result: Mapping[str, Any]) -> float:
     values = []
-    health = _dict(result.get("health"))
-    proxy_health = _dict(result.get("proxy_health"))
+    health = as_dict(result.get("health"))
+    proxy_health = as_dict(result.get("proxy_health"))
     if health:
         values.append(bool(health.get("ok")))
     if proxy_health:
         values.append(bool(proxy_health.get("ok")))
-    values.extend(bool(item.get("probe", {}).get("ok")) for item in _list(result.get("api_results")))
-    values.extend(bool(item.get("ok")) for item in _list(result.get("omp_results")))
+    values.extend(bool(item.get("probe", {}).get("ok")) for item in as_list_of_dicts(result.get("api_results")))
+    values.extend(bool(item.get("ok")) for item in as_list_of_dicts(result.get("omp_results")))
     if not values:
         return 1.0 if result.get("ok") else 0.0
     return _mean_bool(values)
@@ -304,13 +312,14 @@ def _score_reliability(result: Mapping[str, Any]) -> float:
 
 def _score_tool_behavior(result: Mapping[str, Any]) -> float:
     values = []
-    for item in _list(result.get("api_results")):
-        probe = _dict(item.get("probe"))
-        if probe.get("name") in {"tool_shape", "tool_required"}:
-            values.append(bool(probe.get("ok")) and probe.get("response_shape") == "valid_tool_calls")
-    for item in _list(result.get("omp_results")):
-        parsed = _dict(item.get("parsed"))
-        validation = _dict(item.get("validation"))
+    for item in as_list_of_dicts(result.get("api_results")):
+        probe = as_dict(item.get("probe"))
+        tool_value = _api_tool_probe_score(probe)
+        if tool_value is not None:
+            values.append(tool_value)
+    for item in as_list_of_dicts(result.get("omp_results")):
+        parsed = as_dict(item.get("parsed"))
+        validation = as_dict(item.get("validation"))
         tool_execution_count = parsed.get("tool_execution_count", 0)
         values.append(
             bool(item.get("ok"))
@@ -323,17 +332,26 @@ def _score_tool_behavior(result: Mapping[str, Any]) -> float:
     return _mean_bool(values)
 
 
+def _api_tool_probe_score(probe: Mapping[str, Any]) -> bool | None:
+    name = str(probe.get("name", ""))
+    if name == "tool_required_stream" or name.startswith("tool_required_stream_"):
+        return bool(probe.get("ok")) and probe.get("response_shape") == "valid_stream_tool_calls"
+    if name in {"tool_shape", "tool_no_choice"} or name.startswith("tool_required"):
+        return bool(probe.get("ok")) and probe.get("response_shape") == "valid_tool_calls"
+    return None
+
+
 def _score_speed(result: Mapping[str, Any]) -> float:
     scores: list[float] = []
-    for item in _list(result.get("api_results")):
-        probe = _dict(item.get("probe"))
+    for item in as_list_of_dicts(result.get("api_results")):
+        probe = as_dict(item.get("probe"))
         tps = probe.get("tokens_per_second")
         if isinstance(tps, (int, float)) and tps > 0:
             scores.append(min(float(tps) / 100.0, 1.0))
         ttft = probe.get("ttft_seconds")
         if isinstance(ttft, (int, float)) and ttft >= 0:
             scores.append(1.0 if ttft <= 1.0 else max(0.0, 1.0 / float(ttft)))
-    for item in _list(result.get("omp_results")):
+    for item in as_list_of_dicts(result.get("omp_results")):
         elapsed = item.get("elapsed_seconds")
         if isinstance(elapsed, (int, float)) and elapsed >= 0:
             scores.append(1.0 if elapsed <= 60.0 else max(0.0, 60.0 / float(elapsed)))
@@ -343,7 +361,7 @@ def _score_speed(result: Mapping[str, Any]) -> float:
 
 
 def _score_resource_behavior(result: Mapping[str, Any]) -> float | None:
-    metrics = _list(result.get("resource_metrics"))
+    metrics = as_list_of_dicts(result.get("resource_metrics"))
     if not metrics:
         return None
     values = [bool(item.get("ok")) for item in metrics if "ok" in item]
@@ -380,16 +398,6 @@ def _mean_bool(values: list[bool]) -> float:
     return sum(1.0 if value else 0.0 for value in values) / len(values)
 
 
-def _require_mapping(value: Any, label: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ValueError(f"{label} must be a mapping")
-    return value
-
-
-def _mapping_or_empty(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
 def _float_mapping(value: Any, default: Mapping[str, float]) -> dict[str, float]:
     if not isinstance(value, dict):
         return dict(default)
@@ -405,50 +413,21 @@ def _string_mapping(value: Any) -> dict[str, str]:
     return {str(key): str(item) for key, item in value.items()}
 
 
-def _string_tuple(value: Any) -> tuple[str, ...]:
-    if not isinstance(value, (list, tuple)):
-        return ()
-    return tuple(str(item) for item in value)
-
-
 def _omp_overrides(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {}
     result = dict(value)
     if "tools" in result:
-        result["tools"] = _string_tuple(result["tools"])
+        result["tools"] = string_tuple(result["tools"])
     if "task_tools" in result:
         result["task_tools"] = (
-            {str(task_name): _string_tuple(tools) for task_name, tools in result["task_tools"].items()}
+            {str(task_name): string_tuple(tools) for task_name, tools in result["task_tools"].items()}
             if isinstance(result["task_tools"], dict)
             else {}
         )
     if "compat" in result and not isinstance(result["compat"], dict):
         result["compat"] = {}
     return result
-
-
-def _dedupe_tuple(values: tuple[str, ...]) -> tuple[str, ...]:
-    result: list[str] = []
-    seen: set[str] = set()
-    for value in values:
-        if value in seen:
-            continue
-        seen.add(value)
-        result.append(value)
-    return tuple(result)
-
-
-def _optional_int(value: Any) -> int | None:
-    if value is None:
-        return None
-    return int(value)
-
-
-def _optional_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    return float(value)
 
 
 def _run_order(value: Any) -> str:
@@ -460,13 +439,4 @@ def _run_order(value: Any) -> str:
     return result
 
 
-def _optional_string(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
 
-
-def _dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _list(value: Any) -> list[dict[str, Any]]:
-    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []

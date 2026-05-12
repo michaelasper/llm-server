@@ -2,13 +2,15 @@ import json
 import os
 from pathlib import Path
 
+from conftest import write_json, write_jsonl
+
 from benchmarks.status import build_status, main, render_status
 
 
 def test_render_status_shows_progress_and_prompt_readiness(tmp_path: Path):
     report_root = tmp_path / "benchmarks"
     run_root = report_root / "raw" / "run-new"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
             {
@@ -75,7 +77,7 @@ def test_render_status_shows_progress_and_prompt_readiness(tmp_path: Path):
 def test_status_never_reports_more_completed_than_expected(tmp_path: Path):
     report_root = tmp_path / "benchmarks"
     run_root = report_root / "raw" / "run-overcomplete"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
             {
@@ -132,7 +134,7 @@ def test_status_never_reports_more_completed_than_expected(tmp_path: Path):
 def test_status_shows_startup_failure_detail_from_result_json(tmp_path: Path):
     report_root = tmp_path / "benchmarks"
     run_root = report_root / "raw" / "run-startup-failed"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
             {
@@ -164,7 +166,7 @@ def test_status_shows_startup_failure_detail_from_result_json(tmp_path: Path):
             },
         ],
     )
-    _write_json(
+    write_json(
         run_root / "swiftlm-qwen3.5-4b-swiftlm-baseline.json",
         {
             "failures": [
@@ -184,7 +186,7 @@ def test_status_shows_startup_failure_detail_from_result_json(tmp_path: Path):
 def test_status_cli_prints_latest_run(tmp_path: Path, capsys):
     report_root = tmp_path / "benchmarks"
     run_root = report_root / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
             {
@@ -210,7 +212,7 @@ def test_status_marks_fresh_analysis_prompt(tmp_path: Path):
     run_root = report_root / "raw" / "run-1"
     analytics_path = run_root / "analytics.jsonl"
     prompt_path = report_root / "analysis" / "run-1.prompt.md"
-    _write_jsonl(
+    write_jsonl(
         analytics_path,
         [
             {
@@ -240,13 +242,3 @@ def test_status_marks_fresh_analysis_prompt(tmp_path: Path):
 
     assert "Ready to send: ✅ yes" in text
     assert f"Analysis bundle: ✅ {prompt_path}" in text
-
-
-def _write_jsonl(path: Path, records: list[dict[str, object]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8")
-
-
-def _write_json(path: Path, value: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value) + "\n", encoding="utf-8")

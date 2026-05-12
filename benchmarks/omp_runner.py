@@ -1,20 +1,35 @@
 from __future__ import annotations
 
-import json
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 from benchmarks.config import EngineConfig, ModelConfig
+from benchmarks.exceptions import WorkspaceFixtureError
+from benchmarks.omp_subprocess import PROCESS_TERMINATION_GRACE_SECONDS, _OmpSubprocessResult, _run_omp_subprocess
 from benchmarks.omp_tasks import create_task_workspace, prompt_for_task, validate_task, validate_workspace_fixtures
+from benchmarks.omp_tool_loop import (
+    DEFAULT_TOOL_LOOP_REPEAT_THRESHOLD,
+    OmpToolLoopError,
+    _assistant_turn_summary,
+    _classify_tool_loop,
+    _detect_tool_loop,
+    _error_message_from_event,
+    _final_text_from_event,
+    _final_text_from_message,
+    _load_json_events,
+    _messages_from_event,
+    _string_value,
+    _tool_name_from_event,
+    _tool_names_from_message,
+)
+from benchmarks.utils import excerpt_strict
 
 
-class WorkspaceFixtureError(RuntimeError):
-    pass
+__all__ = ["WorkspaceFixtureError", "OmpToolLoopError"]
 
 
-def parse_omp_json_output(output: str) -> dict[str, Any]:
+def parse_omp_json_output(output: str, *, tool_loop_threshold: int = DEFAULT_TOOL_LOOP_REPEAT_THRESHOLD) -> dict[str, Any]:
     events = _load_json_events(output)
     if not events:
         return {
@@ -39,15 +54,8 @@ def parse_omp_json_output(output: str) -> dict[str, Any]:
             if content:
                 final_text = content
 
-        messages = event.get("messages", []) if isinstance(event, dict) else []
-        if not isinstance(messages, list):
-            continue
-        for message in messages:
-            if not isinstance(message, dict):
-                continue
-            tool_name = _tool_name_from_message(message)
-            if tool_name:
-                tool_names.append(tool_name)
+        for message in _messages_from_event(event):
+            tool_names.extend(_tool_names_from_message(message, seen_tool_call_ids))
             content = _final_text_from_message(message)
             if content:
                 final_text = content
@@ -68,6 +76,12 @@ def parse_omp_json_output(output: str) -> dict[str, Any]:
         "final_text": final_text,
     }
     parsed.update(_assistant_turn_summary(events))
+    tool_loop = _detect_tool_loop(events, repeat_threshold=tool_loop_threshold)
+    if tool_loop:
+        parsed["tool_loop"] = tool_loop
+    tool_loop_classifier = _classify_tool_loop(events)
+    if tool_loop_classifier:
+        parsed["tool_loop_classifier"] = tool_loop_classifier
     if error_message:
         parsed["error_message"] = error_message
     return parsed
@@ -154,34 +168,8 @@ def run_omp_task(
     command.append(prompt_for_task(task_name))
 
     started = time.monotonic()
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=workspace,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout_seconds,
-        )
-    except subprocess.TimeoutExpired as exc:
-        elapsed = time.monotonic() - started
-        stdout = _text_or_empty(exc.output)
-        stderr = _text_or_empty(exc.stderr)
-        return _failed_run_result(
-            engine=engine,
-            model=model,
-            task_name=task_name,
-            command=command,
-            workspace=workspace,
-            session_dir=session_dir,
-            elapsed=elapsed,
-            stdout=stdout,
-            stderr=stderr,
-            error=exc,
-            served_model=model_id,
-            profile=profile,
-        )
-    except OSError as exc:
+    completed = _run_omp_subprocess(command, cwd=workspace, timeout_seconds=timeout_seconds)
+    if completed.error:
         elapsed = time.monotonic() - started
         return _failed_run_result(
             engine=engine,
@@ -191,9 +179,9 @@ def run_omp_task(
             workspace=workspace,
             session_dir=session_dir,
             elapsed=elapsed,
-            stdout="",
-            stderr=str(exc),
-            error=exc,
+            stdout=completed.stdout,
+            stderr=completed.stderr,
+            error=completed.error,
             served_model=model_id,
             profile=profile,
         )
@@ -367,11 +355,15 @@ def _compact_attempt_result(result: dict[str, Any], *, attempt: int) -> dict[str
         "tool_execution_count": _tool_execution_count(result),
         "tool_names": parsed.get("tool_names", []),
         "validation": validation,
-        "final_text_excerpt": _excerpt(parsed.get("final_text")),
+        "final_text_excerpt": excerpt_strict(parsed.get("final_text")),
     }
     if result.get("error"):
         compact["error"] = result.get("error")
-    stderr_excerpt = _excerpt(result.get("stderr"))
+    if parsed.get("tool_loop"):
+        compact["tool_loop"] = parsed.get("tool_loop")
+    if parsed.get("tool_loop_classifier"):
+        compact["tool_loop_classifier"] = parsed.get("tool_loop_classifier")
+    stderr_excerpt = excerpt_strict(result.get("stderr"))
     if stderr_excerpt:
         compact["stderr_excerpt"] = stderr_excerpt
     return compact
@@ -383,189 +375,8 @@ def _tool_execution_count(result: dict[str, Any]) -> int:
     return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def _excerpt(value: Any, *, limit: int = 500) -> str:
-    if not isinstance(value, str):
-        return ""
-    compact = " ".join(value.split())
-    if len(compact) <= limit:
-        return compact
-    return compact[: limit - 3].rstrip() + "..."
-
-
 def _run_name(*, engine: EngineConfig, model: ModelConfig, profile: str | None) -> str:
     name = f"{engine.name}-{model.name}"
     if profile:
         return f"{name}-{profile}"
     return name
-
-
-def _load_json_events(output: str) -> list[dict[str, Any] | list[Any]]:
-    try:
-        payload = json.loads(output)
-    except (TypeError, json.JSONDecodeError):
-        payload = None
-    if isinstance(payload, dict):
-        return [payload]
-    if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, (dict, list))]
-
-    events: list[dict[str, Any] | list[Any]] = []
-    for line in reversed(output.splitlines()):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            event = json.loads(stripped)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(event, (dict, list)):
-            events.append(event)
-    events.reverse()
-    return events
-
-
-def _tool_name_from_event(event: dict[str, Any], seen_tool_call_ids: set[str]) -> str:
-    event_type = event.get("type")
-    if event_type in {"tool_execution_start", "tool_execution_end", "tool_use", "tool"}:
-        tool_call_id = event.get("toolCallId") or event.get("tool_call_id") or event.get("id")
-        if isinstance(tool_call_id, str):
-            if tool_call_id in seen_tool_call_ids:
-                return ""
-            seen_tool_call_ids.add(tool_call_id)
-        name = event.get("toolName") or event.get("name") or event.get("tool_name")
-        return name if isinstance(name, str) else ""
-    return ""
-
-
-def _final_text_from_event(event: dict[str, Any]) -> str:
-    event_type = event.get("type")
-    if event_type in {"message_update", "message_end"}:
-        message = event.get("message")
-        if isinstance(message, dict):
-            if message.get("role") == "user":
-                return ""
-            return _text_from_content(message.get("content"))
-    return ""
-
-
-def _error_message_from_event(event: dict[str, Any]) -> str:
-    message = event.get("message")
-    if isinstance(message, dict):
-        return _string_value(message, "errorMessage") or _string_value(message, "error")
-    return _string_value(event, "errorMessage") or _string_value(event, "error")
-
-
-def _assistant_turn_summary(events: list[dict[str, Any] | list[Any]]) -> dict[str, Any]:
-    messages = _assistant_messages_from_events(events)
-    if not messages:
-        return {}
-    durations = [_number_value(message.get("duration")) for message in messages]
-    ttfts = [_number_value(message.get("ttft")) for message in messages]
-    durations = [value for value in durations if value is not None]
-    ttfts = [value for value in ttfts if value is not None]
-    return {
-        "assistant_turn_count": len(messages),
-        "assistant_total_input_tokens": sum(_usage_int(message, "input") for message in messages),
-        "assistant_total_output_tokens": sum(_usage_int(message, "output") for message in messages),
-        "assistant_cache_read_tokens": sum(_usage_int(message, "cacheRead", "cache_read") for message in messages),
-        "assistant_cache_write_tokens": sum(_usage_int(message, "cacheWrite", "cache_write") for message in messages),
-        "assistant_turn_durations_ms": durations,
-        "assistant_ttft_ms": ttfts,
-    }
-
-
-def _assistant_messages_from_events(events: list[dict[str, Any] | list[Any]]) -> list[dict[str, Any]]:
-    messages = []
-    for event in events:
-        if not isinstance(event, dict) or event.get("type") != "message_end":
-            continue
-        message = event.get("message")
-        if _is_assistant_message(message):
-            messages.append(message)
-    if messages:
-        return messages
-
-    for event in events:
-        if not isinstance(event, dict) or event.get("type") != "agent_end":
-            continue
-        event_messages = event.get("messages")
-        if not isinstance(event_messages, list):
-            continue
-        messages.extend(message for message in event_messages if _is_assistant_message(message))
-    return messages
-
-
-def _is_assistant_message(message: Any) -> bool:
-    return isinstance(message, dict) and message.get("role") == "assistant"
-
-
-def _usage_int(message: dict[str, Any], *keys: str) -> int:
-    usage = message.get("usage")
-    if not isinstance(usage, dict):
-        return 0
-    for key in keys:
-        value = usage.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
-    return 0
-
-
-def _number_value(value: Any) -> int | float | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return value
-    return None
-
-
-def _tool_name_from_message(message: dict[str, Any]) -> str:
-    message_type = message.get("type")
-    if message_type in {"tool_use", "tool"}:
-        name = message.get("name") or message.get("toolName") or message.get("tool_name")
-        return name if isinstance(name, str) else ""
-
-    tool_calls = message.get("tool_calls")
-    if isinstance(tool_calls, list) and tool_calls:
-        first = tool_calls[0]
-        if isinstance(first, dict):
-            function = first.get("function")
-            if isinstance(function, dict):
-                return _string_value(function, "name")
-            return _string_value(first, "name")
-    return ""
-
-
-def _final_text_from_message(message: dict[str, Any]) -> str:
-    message_type = message.get("type")
-    role = message.get("role")
-    if message_type in {"final", "assistant"} or role == "assistant":
-        return _string_value(message, "content") or _string_value(message, "text") or _text_from_content(message.get("content"))
-    return ""
-
-
-def _text_from_content(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if not isinstance(content, list):
-        return ""
-
-    text_parts: list[str] = []
-    for item in content:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "text" and isinstance(item.get("text"), str):
-            text_parts.append(item["text"])
-    return "".join(text_parts)
-
-
-def _string_value(data: dict[str, Any], key: str) -> str:
-    value = data.get(key)
-    return value if isinstance(value, str) else ""
-
-
-def _text_or_empty(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode(errors="replace")
-    return str(value)

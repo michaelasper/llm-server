@@ -55,7 +55,12 @@ def find_listener_pids(port: int) -> tuple[int, ...]:
     return tuple(sorted(set(pids)))
 
 
-def terminate_pids(pids: list[int] | tuple[int, ...], *, timeout_seconds: float = 5.0) -> dict[str, list[int]]:
+def terminate_pids(
+    pids: list[int] | tuple[int, ...],
+    *,
+    timeout_seconds: float = 5.0,
+    port_verifier: PidFinder | None = None,
+) -> dict[str, list[int]]:
     unique_pids = tuple(sorted(set(pids)))
     terminated: list[int] = []
     missing: list[int] = []
@@ -74,14 +79,31 @@ def terminate_pids(pids: list[int] | tuple[int, ...], *, timeout_seconds: float 
             return {"terminated": terminated, "missing": missing, "killed": []}
         time.sleep(0.05)
 
-    killed = [pid for pid in terminated if _pid_is_running(pid)]
-    for pid in killed:
+    still_running = [pid for pid in terminated if _pid_is_running(pid)]
+    killed: list[int] = []
+    for pid in still_running:
+        if not _pid_still_listening(pid):
+            continue
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             continue
+        killed.append(pid)
 
     return {"terminated": terminated, "missing": missing, "killed": killed}
+
+
+def _pid_still_listening(pid: int) -> bool:
+    try:
+        result = subprocess.run(
+            ["lsof", "-nP", "-p", str(pid), "-sTCP:LISTEN"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result.returncode == 0 and bool(result.stdout.strip())
+    except (OSError, ValueError):
+        return True
 
 
 def main(argv: list[str] | None = None) -> int:

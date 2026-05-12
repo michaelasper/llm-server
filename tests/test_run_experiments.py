@@ -4,7 +4,7 @@ from pathlib import Path
 
 from benchmarks.config import load_benchmark_config
 from benchmarks.experiments import ExperimentProfile, ExperimentRun
-from benchmarks.run_experiments import main
+from benchmarks.run_experiments import _profile_failures, main
 
 
 def test_run_experiments_main_writes_raw_analytics_and_summary(monkeypatch, tmp_path: Path):
@@ -30,6 +30,7 @@ def test_run_experiments_main_writes_raw_analytics_and_summary(monkeypatch, tmp_
         task_timeout_seconds=240,
         fail_fast_tasks=("read_value",),
         retry_attempts=2,
+        proxy_stream_heartbeat_seconds=30.0,
         env_overrides={"SWIFTLM_TOP_K": "6"},
         omp_overrides={
             "provider_name": "bench-profile",
@@ -105,6 +106,7 @@ def test_run_experiments_main_writes_raw_analytics_and_summary(monkeypatch, tmp_
     assert contexts[0].omp_task_timeout_seconds == 240
     assert contexts[0].fail_fast_tasks == ("read_value",)
     assert contexts[0].omp_retry_attempts == 2
+    assert contexts[0].proxy_stream_heartbeat_seconds == 30.0
     assert contexts[0].post_task_probe_names == ("context_recall_200k",)
     assert contexts[0].env_overrides == {"SWIFTLM_TOP_K": "6"}
     assert contexts[0].omp_provider_name == "bench-profile"
@@ -538,6 +540,47 @@ def test_run_experiments_keeps_small_tool_overage_as_scored_warning(monkeypatch,
     assert completed["ok"] is True
     assert completed["failures"] == []
     assert run_completed["ok"] is True
+
+
+def test_profile_failures_reports_fuzzy_tool_loop_only_for_failed_tasks():
+    parsed = {
+        "tool_execution_count": 7,
+        "tool_names": ["edit"] * 7,
+        "tool_loop_classifier": {
+            "detected": True,
+            "tool_name": "edit",
+            "repeat_count": 3,
+        },
+    }
+
+    assert _profile_failures(
+        {
+            "omp_results": [
+                {
+                    "task": "agentic_sequence",
+                    "ok": True,
+                    "parsed": parsed,
+                    "validation": {"ok": True},
+                }
+            ]
+        }
+    ) == []
+
+    assert _profile_failures(
+        {
+            "omp_results": [
+                {
+                    "task": "agentic_sequence",
+                    "ok": False,
+                    "parsed": parsed,
+                    "validation": {"ok": False},
+                }
+            ]
+        }
+    ) == [
+        "omp task agentic_sequence validation failed",
+        "omp task agentic_sequence likely repeated failed edit tool call 3 times without progress",
+    ]
 
 
 class _FakeExperimentConfig:

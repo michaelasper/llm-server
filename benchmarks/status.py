@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from benchmarks.analysis import analyze_experiment_run, find_latest_experiment_run
-
-
-DEFAULT_REPORT_ROOT = Path("reports/benchmarks")
+from benchmarks.config import DEFAULT_REPORT_ROOT
+from benchmarks.utils import as_dict, as_list, string_list, text
 
 
 def build_status(
@@ -21,7 +20,7 @@ def build_status(
 ) -> dict[str, Any]:
     selected_run_root = _resolve_run_root(report_root, run_root=run_root, run_id=run_id, latest=latest)
     analysis = analyze_experiment_run(selected_run_root)
-    counts = _dict(analysis.get("profile_counts"))
+    counts = as_dict(analysis.get("profile_counts"))
     profiles = _profiles_by_state(_profiles(analysis))
     _enrich_profile_failure_details(profiles, selected_run_root)
     analytics_path = selected_run_root / "analytics.jsonl"
@@ -46,10 +45,10 @@ def build_status(
 
 
 def render_status(status: Mapping[str, Any]) -> str:
-    analysis = _dict(status.get("analysis"))
-    status_text = _status_symbol(_text(analysis.get("status")), ok=analysis.get("ok"))
+    analysis = as_dict(status.get("analysis"))
+    status_text = _status_symbol(text(analysis.get("status")), ok=analysis.get("ok"))
     lines = [
-        f"Run: {_text(analysis.get('run_id'))} ({_text(analysis.get('mode'))}) {status_text}",
+        f"Run: {text(analysis.get('run_id'))} ({text(analysis.get('mode'))}) {status_text}",
         (
             "Progress: ✅ {completed}/{expected} completed · 🔄 {running} running · "
             "⏳ {pending} pending · ❌ {failed} failed"
@@ -60,13 +59,13 @@ def render_status(status: Mapping[str, Any]) -> str:
             pending=status.get("pending", 0),
             failed=status.get("failed", 0),
         ),
-        f"Last update: {_text(_dict(analysis.get('timestamps')).get('last'))}",
+        f"Last update: {text(as_dict(analysis.get('timestamps')).get('last'))}",
         f"Run root: {status.get('run_root')}",
         "",
         _ready_line(status),
         _analysis_line(status),
     ]
-    profile_lines = _profile_lines(_dict(status.get("profiles")))
+    profile_lines = _profile_lines(as_dict(status.get("profiles")))
     if profile_lines:
         lines.extend(["", "Profiles:", *profile_lines])
     return "\n".join(lines) + "\n"
@@ -117,9 +116,9 @@ def _profile_lines(profiles: Mapping[str, Any]) -> list[str]:
     running = _profile_list(profiles.get("running"))
     for profile in completed[:8]:
         symbol = "✅" if profile.get("ok") else "❌"
-        score = _score_text(profile)
+        score = _scoretext(profile)
         lines.append(f"{symbol} {_profile_name(profile)}{score}")
-        failures = _string_list(profile.get("failures"))
+        failures = string_list(profile.get("failures"))
         if failures:
             lines.append(f"   failure: {failures[0]}")
     for profile in running[:4]:
@@ -133,33 +132,33 @@ def _enrich_profile_failure_details(profiles: Mapping[str, Any], run_root: Path)
             detail = _startup_failure_detail(profile, run_root)
             if not detail:
                 continue
-            failures = _string_list(profile.get("failures"))
+            failures = string_list(profile.get("failures"))
             profile["failures"] = [detail, *failures[1:]] if failures else [detail]
 
 
 def _startup_failure_detail(profile: Mapping[str, Any], run_root: Path) -> str | None:
-    failures = _string_list(profile.get("failures"))
+    failures = string_list(profile.get("failures"))
     if "startup failed" not in failures[:1]:
         return None
 
     result_path = run_root / (
-        f"{_text(profile.get('engine'))}-{_text(profile.get('model'))}-{_text(profile.get('profile'))}.json"
+        f"{text(profile.get('engine'))}-{text(profile.get('model'))}-{text(profile.get('profile'))}.json"
     )
     try:
         result = json.loads(result_path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return None
 
-    for failure in _list(_dict(result).get("failures")):
+    for failure in as_list(as_dict(result).get("failures")):
         if not isinstance(failure, dict) or failure.get("phase") != "startup":
             continue
-        detail = _dict(failure.get("detail"))
-        error = _text(detail.get("error"))
+        detail = as_dict(failure.get("detail"))
+        error = text(detail.get("error"))
         if not error:
             continue
         if error == "port_in_use":
-            host = _text(detail.get("host"))
-            port = _text(detail.get("port"))
+            host = text(detail.get("host"))
+            port = text(detail.get("port"))
             endpoint = f" {host}:{port}" if host and port else ""
             return f"startup failed: {error}{endpoint}"
         return f"startup failed: {error}"
@@ -190,8 +189,8 @@ def _status_symbol(value: str, *, ok: Any) -> str:
     return "🔄 in_progress"
 
 
-def _score_text(profile: Mapping[str, Any]) -> str:
-    total = _dict(profile.get("score")).get("total")
+def _scoretext(profile: Mapping[str, Any]) -> str:
+    total = as_dict(profile.get("score")).get("total")
     return f" score={total:.4f}" if isinstance(total, (float, int)) else ""
 
 
@@ -199,9 +198,9 @@ def _profile_name(profile: Mapping[str, Any]) -> str:
     return " / ".join(
         value
         for value in (
-            _text(profile.get("engine")),
-            _text(profile.get("model")),
-            _text(profile.get("profile")),
+            text(profile.get("engine")),
+            text(profile.get("model")),
+            text(profile.get("profile")),
         )
         if value
     )
@@ -213,22 +212,6 @@ def _profiles(analysis: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _profile_list(value: Any) -> list[dict[str, Any]]:
     return [profile for profile in value if isinstance(profile, dict)] if isinstance(value, list) else []
-
-
-def _list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
-
-
-def _dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _string_list(value: Any) -> list[str]:
-    return [str(item) for item in value] if isinstance(value, list) else []
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value)
 
 
 if __name__ == "__main__":

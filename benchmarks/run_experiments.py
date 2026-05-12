@@ -14,9 +14,12 @@ from benchmarks.experiments import AnalyticsWriter, load_experiment_config, scor
 from benchmarks.report import write_summary
 from benchmarks.run_bench import PairRunContext, benchmark_environment, run_pair
 from benchmarks.task_quality import excessive_tool_failure
+from benchmarks.utils import dedupe_simple, optional_int_strict, optional_string, string_tuple
 
 
 def build_experiment_run_id(mode: str) -> str:
+    if not mode or not mode.strip():
+        raise ValueError("mode must be a non-empty string")
     safe_mode = "".join(character if character.isalnum() or character in "._-" else "_" for character in mode)
     return "local-llm-experiment-" + safe_mode.strip("._-") + "-" + datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -76,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
             fail_fast_probes=list(run.fail_fast_probes),
             fail_fast_tasks=list(run.fail_fast_tasks),
             request_timeout_seconds=run.request_timeout_seconds,
+            proxy_stream_heartbeat_seconds=run.proxy_stream_heartbeat_seconds,
             context_window=run.context_window,
             retry_attempts=run.retry_attempts,
             omp_overrides=_json_safe_omp_overrides(run.omp_overrides),
@@ -99,14 +103,15 @@ def main(argv: list[str] | None = None) -> int:
                 fail_fast_probes=run.fail_fast_probes,
                 fail_fast_tasks=run.fail_fast_tasks,
                 request_timeout_seconds=run.request_timeout_seconds,
+                proxy_stream_heartbeat_seconds=run.proxy_stream_heartbeat_seconds,
                 context_window=run.context_window,
-                omp_provider_name=_optional_string(omp_overrides.get("provider_name")),
-                omp_provider_context_window=_optional_int(omp_overrides.get("provider_context_window")),
-                omp_provider_max_tokens=_optional_int(omp_overrides.get("provider_max_tokens")),
+                omp_provider_name=optional_string(omp_overrides.get("provider_name")),
+                omp_provider_context_window=optional_int_strict(omp_overrides.get("provider_context_window")),
+                omp_provider_max_tokens=optional_int_strict(omp_overrides.get("provider_max_tokens")),
                 omp_compat_overrides=_mapping_or_none(omp_overrides.get("compat")),
                 omp_settings_overrides=_mapping_or_none(omp_overrides.get("settings")),
                 omp_thinking=_optional_string_or_none_value(omp_overrides, "thinking", default="low"),
-                omp_tools=_string_tuple(omp_overrides.get("tools")) or None,
+                omp_tools=string_tuple(omp_overrides.get("tools")) or None,
                 omp_task_tools=_task_tools_mapping(omp_overrides.get("task_tools")) or None,
                 omp_disable_skills=bool(omp_overrides.get("disable_skills")),
                 omp_disable_rules=bool(omp_overrides.get("disable_rules")),
@@ -231,6 +236,7 @@ def _run_bonus_tasks_if_qualified(
         fail_fast_probes=[],
         fail_fast_tasks=list(run.bonus_tasks),
         request_timeout_seconds=run.request_timeout_seconds,
+        proxy_stream_heartbeat_seconds=run.proxy_stream_heartbeat_seconds,
         context_window=run.context_window,
         retry_attempts=run.retry_attempts,
         omp_overrides=_json_safe_omp_overrides(run.omp_overrides),
@@ -254,14 +260,15 @@ def _run_bonus_tasks_if_qualified(
             fail_fast_probes=(),
             fail_fast_tasks=run.bonus_tasks,
             request_timeout_seconds=run.request_timeout_seconds,
+            proxy_stream_heartbeat_seconds=run.proxy_stream_heartbeat_seconds,
             context_window=run.context_window,
-            omp_provider_name=_optional_string(omp_overrides.get("provider_name")),
-            omp_provider_context_window=_optional_int(omp_overrides.get("provider_context_window")),
-            omp_provider_max_tokens=_optional_int(omp_overrides.get("provider_max_tokens")),
+            omp_provider_name=optional_string(omp_overrides.get("provider_name")),
+            omp_provider_context_window=optional_int_strict(omp_overrides.get("provider_context_window")),
+            omp_provider_max_tokens=optional_int_strict(omp_overrides.get("provider_max_tokens")),
             omp_compat_overrides=_mapping_or_none(omp_overrides.get("compat")),
             omp_settings_overrides=_mapping_or_none(omp_overrides.get("settings")),
             omp_thinking=_optional_string_or_none_value(omp_overrides, "thinking", default="low"),
-            omp_tools=_string_tuple(omp_overrides.get("tools")) or None,
+            omp_tools=string_tuple(omp_overrides.get("tools")) or None,
             omp_task_tools=_task_tools_mapping(omp_overrides.get("task_tools")) or None,
             omp_disable_skills=bool(omp_overrides.get("disable_skills")),
             omp_disable_rules=bool(omp_overrides.get("disable_rules")),
@@ -384,10 +391,26 @@ def _profile_failures(result: dict[str, Any]) -> list[str]:
                 failures.append(f"omp task {task} failed")
         if parsed.get("tool_execution_count") == 0 and not context_limit:
             failures.append(f"omp task {task} used no tools")
+        detected_tool_loop = parsed.get("tool_loop")
+        if isinstance(detected_tool_loop, dict) and detected_tool_loop.get("detected") and not context_limit:
+            tool_name = _name_or_unknown(detected_tool_loop.get("tool_name"))
+            repeat_count = detected_tool_loop.get("repeat_count")
+            failures.append(f"omp task {task} repeated failed {tool_name} tool call {repeat_count} times")
+        classified_tool_loop = parsed.get("tool_loop_classifier")
+        if (
+            not (isinstance(detected_tool_loop, dict) and detected_tool_loop.get("detected"))
+            and isinstance(classified_tool_loop, dict)
+            and classified_tool_loop.get("detected")
+            and not item.get("ok")
+            and not context_limit
+        ):
+            tool_name = _name_or_unknown(classified_tool_loop.get("tool_name"))
+            repeat_count = classified_tool_loop.get("repeat_count")
+            failures.append(f"omp task {task} likely repeated failed {tool_name} tool call {repeat_count} times without progress")
         tool_loop = excessive_tool_failure(task, parsed.get("tool_execution_count"))
         if tool_loop and not context_limit:
             failures.append(f"omp task {task} tool loop: {tool_loop}")
-    return _dedupe(failure for failure in failures if failure)
+    return dedupe_simple(failure for failure in failures if failure)
 
 
 def _experiment_harness_ok(results: list[dict[str, Any]]) -> bool:
@@ -457,8 +480,6 @@ def _context_limit_excerpt(value: Any) -> str:
     return compact[start:end].rstrip()
 
 
-def _optional_string(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
 
 
 def _omp_version() -> str | None:
@@ -486,28 +507,18 @@ def _optional_string_or_none_value(mapping: dict[str, Any], key: str, *, default
     return value if isinstance(value, str) else default
 
 
-def _optional_int(value: Any) -> int | None:
-    if value is None:
-        return None
-    return int(value)
 
 
 def _mapping_or_none(value: Any) -> dict[str, Any] | None:
     return dict(value) if isinstance(value, dict) else None
 
 
-def _string_tuple(value: Any) -> tuple[str, ...]:
-    if isinstance(value, tuple):
-        return tuple(str(item) for item in value)
-    if isinstance(value, list):
-        return tuple(str(item) for item in value)
-    return ()
 
 
 def _task_tools_mapping(value: Any) -> dict[str, tuple[str, ...]]:
     if not isinstance(value, dict):
         return {}
-    return {str(task_name): _string_tuple(tools) for task_name, tools in value.items()}
+    return {str(task_name): string_tuple(tools) for task_name, tools in value.items()}
 
 
 def _json_safe_omp_overrides(value: Any) -> dict[str, Any]:
@@ -524,15 +535,6 @@ def _json_safe_omp_overrides(value: Any) -> dict[str, Any]:
     return result
 
 
-def _dedupe(values) -> list[str]:
-    result: list[str] = []
-    seen: set[str] = set()
-    for value in values:
-        if value in seen:
-            continue
-        seen.add(value)
-        result.append(value)
-    return result
 
 
 if __name__ == "__main__":

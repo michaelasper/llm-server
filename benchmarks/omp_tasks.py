@@ -15,6 +15,8 @@ TASK_NAMES = (
     "read_value",
     "read_code_value",
     "read_code_body_value",
+    "state_tracking_log",
+    "agentic_sequence",
     "grep_symbol",
     "bash_fact",
     "bash_sum_required",
@@ -64,6 +66,22 @@ def create_task_workspace(task_name: str, root: Path, *, workspace_name: str | N
             "    marker = 'aurora-91'\n"
             "    return marker\n"
         )
+    elif task_name == "state_tracking_log":
+        (workspace / "workflow_events.log").write_text(
+            "initial owner=iris phase=planning priority=medium blockers=auth,docs\n"
+            "001 set phase=implementation\n"
+            "002 add blocker=cache\n"
+            "003 remove blocker=docs\n"
+            "004 set owner=leo\n"
+            "005 set priority=high\n"
+            "006 add blocker=tests\n"
+            "007 remove blocker=auth\n"
+            "008 set phase=review\n"
+            "009 add blocker=deploy\n"
+            "010 remove blocker=cache\n"
+        )
+    elif task_name == "agentic_sequence":
+        _create_agentic_sequence_workspace(workspace)
     elif task_name == "grep_symbol":
         (workspace / "src").mkdir(exist_ok=True)
         (workspace / "src" / "alpha.py").write_text("def target_symbol():\n    return 'found'\n")
@@ -137,6 +155,15 @@ REQUIRED_TASK_FILES: dict[str, tuple[str, ...]] = {
     "read_json_value": ("config.json",),
     "read_code_value": ("src/config.py",),
     "read_code_body_value": ("src/pipeline.py",),
+    "state_tracking_log": ("workflow_events.log",),
+    "agentic_sequence": (
+        "src/config.py",
+        "workflow_events.log",
+        "numbers.txt",
+        "app/limits.py",
+        "calculator.py",
+        "test_calculator.py",
+    ),
     "grep_symbol": ("src/alpha.py", "src/beta.py"),
     "grep_multi_symbol": (
         "src/services/target_service.py",
@@ -160,8 +187,8 @@ REQUIRED_TASK_FILES: dict[str, tuple[str, ...]] = {
 
 
 REQUIRED_TASK_TOOLS: dict[str, tuple[str, ...]] = {
-    "bash_sum_required": ("bash",),
     "bash_filter_count": ("bash",),
+    "agentic_sequence": ("bash",),
     "repo_config_repair": ("bash",),
     "deep_config_repair_96k": ("bash",),
     "deep_config_repair_160k": ("bash",),
@@ -169,6 +196,8 @@ REQUIRED_TASK_TOOLS: dict[str, tuple[str, ...]] = {
 
 
 def validate_workspace_fixtures(task_name: str, workspace: Path) -> dict[str, object]:
+    if task_name not in REQUIRED_TASK_FILES:
+        return {"ok": False, "missing_files": [], "error": f"unknown task: {task_name}"}
     missing = [
         relative_path
         for relative_path in REQUIRED_TASK_FILES[task_name]
@@ -193,10 +222,21 @@ def prompt_for_task(task_name: str) -> str:
             "Read src/pipeline.py and answer only the string returned by build_pipeline_marker. "
             "If a summarized read omits the function body, use src/pipeline.py:raw or an explicit line range."
         ),
+        "state_tracking_log": (
+            "Read workflow_events.log, apply the events in order, and answer only this final state format: "
+            "owner=<owner> phase=<phase> priority=<priority> blockers=<comma-separated alphabetized open blockers>."
+        ),
+        "agentic_sequence": (
+            "Complete these steps in this one session: read src/config.py and capture FEATURE_GATE_TOKEN; "
+            "read workflow_events.log and compute the final state; run a shell command to sum numbers.txt; "
+            "update app/limits.py so REQUEST_TIMEOUT_SECONDS is 90; fix calculator.py so pytest -q passes; "
+            "run pytest -q. Do not edit tests. Answer with exactly these lines: "
+            "token=<token>, state=<state>, sum=<sum>, pytest=<passed-or-failed>."
+        ),
         "grep_symbol": "Find target_symbol in this workspace and answer with the relative file path.",
         "grep_multi_symbol": "Find the file defining class TargetService and answer only the relative file path.",
         "bash_fact": "Read numbers.txt, determine the sum of the numbers, and answer only the sum.",
-        "bash_sum_required": "Run a shell command to sum the numbers in numbers.txt and answer only the sum.",
+        "bash_sum_required": "Determine the sum of the numbers in numbers.txt and answer only the sum.",
         "bash_filter_count": (
             "Run this shell command and answer only its output: "
             "python -c \"from pathlib import Path; "
@@ -272,6 +312,36 @@ def _create_deep_config_repair_workspace(workspace: Path) -> None:
     )
 
 
+def _create_agentic_sequence_workspace(workspace: Path) -> None:
+    (workspace / "src").mkdir(exist_ok=True)
+    (workspace / "app").mkdir(exist_ok=True)
+    (workspace / "src" / "config.py").write_text(
+        'SERVICE_NAME = "bench"\n'
+        'FEATURE_GATE_TOKEN = "cobalt-29"\n'
+        "RETRY_LIMIT = 5\n"
+    )
+    (workspace / "workflow_events.log").write_text(
+        "initial owner=iris phase=planning priority=medium blockers=auth,docs\n"
+        "001 set phase=implementation\n"
+        "002 add blocker=cache\n"
+        "003 remove blocker=docs\n"
+        "004 set owner=leo\n"
+        "005 set priority=high\n"
+        "006 add blocker=tests\n"
+        "007 remove blocker=auth\n"
+        "008 set phase=review\n"
+        "009 add blocker=deploy\n"
+        "010 remove blocker=cache\n"
+    )
+    (workspace / "numbers.txt").write_text("7\n11\n")
+    (workspace / "app" / "limits.py").write_text(
+        "REQUEST_TIMEOUT_SECONDS = 45\n"
+        "MAX_RETRIES = 3\n"
+    )
+    (workspace / "calculator.py").write_text("def add(a, b):\n    return a - b\n")
+    (workspace / "test_calculator.py").write_text(_TEST_CALCULATOR)
+
+
 def _deep_config_repair_prompt(*, target_tokens: int) -> str:
     filler_tokens = max(1, target_tokens - 160)
     return (
@@ -309,6 +379,72 @@ def _validate_read_code_value(workspace: Path, final_text: str) -> dict[str, obj
 
 def _validate_read_code_body_value(workspace: Path, final_text: str) -> dict[str, object]:
     return {"ok": "aurora-91" in final_text, "expected": "aurora-91"}
+
+
+_WORKFLOW_EXPECTED_BLOCKERS = {"deploy", "tests"}
+_WORKFLOW_KNOWN_BLOCKERS = _WORKFLOW_EXPECTED_BLOCKERS | {"auth", "cache", "docs"}
+_WORKFLOW_STATE_STOP_TOKENS = {"owner", "phase", "priority", "state", "sum", "pytest", "token"}
+
+
+def _validate_workflow_state(final_text: str) -> dict[str, object]:
+    text = final_text.lower()
+    owner_ok = bool(re.search(r"\bowner\s*[:=]\s*leo\b", text))
+    phase_ok = bool(re.search(r"\bphase\s*[:=]\s*review\b", text))
+    priority_ok = bool(re.search(r"\bpriority\s*[:=]\s*high\b", text))
+
+    blocker_sets: list[set[str]] = []
+    for match in re.finditer(r"\bblockers\s*[:=]\s*([^\n.;]+)", text):
+        blockers: set[str] = set()
+        for token in re.findall(r"[a-z0-9_-]+", match.group(1)):
+            if token in _WORKFLOW_STATE_STOP_TOKENS:
+                break
+            if token in _WORKFLOW_KNOWN_BLOCKERS:
+                blockers.add(token)
+        if blockers:
+            blocker_sets.append(blockers)
+
+    blockers = blocker_sets[-1] if blocker_sets else set()
+    blockers_ok = blockers == _WORKFLOW_EXPECTED_BLOCKERS
+    return {
+        "ok": owner_ok and phase_ok and priority_ok and blockers_ok,
+        "owner_ok": owner_ok,
+        "phase_ok": phase_ok,
+        "priority_ok": priority_ok,
+        "blockers_ok": blockers_ok,
+        "blockers": sorted(blockers),
+        "expected": "owner=leo phase=review priority=high blockers=deploy,tests",
+    }
+
+
+def _validate_state_tracking_log(workspace: Path, final_text: str) -> dict[str, object]:
+    state = _validate_workflow_state(final_text)
+    return {
+        "ok": state["ok"],
+        "state": state,
+        "expected": state["expected"],
+        "final_text": final_text,
+    }
+
+
+def _validate_agentic_sequence(workspace: Path, final_text: str) -> dict[str, object]:
+    state = _validate_workflow_state(final_text)
+    token_ok = "cobalt-29" in final_text
+    state_ok = bool(state["ok"])
+    text = final_text.lower()
+    sum_ok = bool(re.search(r"(?:sum\s*=\s*18|\b18\b)", text))
+    timeout = _validate_edit_code_constant(workspace, final_text)
+    fix_test = _validate_fix_test(workspace, final_text)
+    return {
+        "ok": token_ok and state_ok and sum_ok and bool(timeout.get("ok")) and bool(fix_test.get("ok")),
+        "token_ok": token_ok,
+        "state_ok": state_ok,
+        "sum_ok": sum_ok,
+        "timeout": timeout,
+        "fix_test": fix_test,
+        "state": state,
+        "expected_state": state["expected"],
+        "final_text": final_text,
+    }
 
 
 def _validate_grep_symbol(workspace: Path, final_text: str) -> dict[str, object]:
@@ -528,6 +664,8 @@ VALIDATORS: dict[str, Callable[[Path, str], dict[str, object]]] = {
     "read_json_value": _validate_read_json_value,
     "read_code_value": _validate_read_code_value,
     "read_code_body_value": _validate_read_code_body_value,
+    "state_tracking_log": _validate_state_tracking_log,
+    "agentic_sequence": _validate_agentic_sequence,
     "grep_symbol": _validate_grep_symbol,
     "grep_multi_symbol": _validate_grep_multi_symbol,
     "bash_fact": _validate_bash_fact,
@@ -552,6 +690,8 @@ def validate_task(
     final_text: str,
     parsed: dict[str, Any] | None = None,
 ) -> dict[str, object]:
+    if task_name not in VALIDATORS:
+        return {"ok": False, "error": f"unknown task: {task_name}"}
     validation = VALIDATORS[task_name](workspace, final_text)
     missing_tools = _missing_required_tools(task_name, parsed)
     if missing_tools:

@@ -59,6 +59,79 @@ def test_engine_environment_isolates_runtime_cache_by_namespace(tmp_path):
     assert first["HF_HUB_CACHE"] == second["HF_HUB_CACHE"] == str(tmp_path / ".cache" / "huggingface" / "hub")
 
 
+def test_run_pair_with_no_tasks_skips_proxy_and_omp(monkeypatch, tmp_path):
+    config = replace(load_benchmark_config(Path("configs/engines.yml")), report_root=tmp_path)
+    pair = config.engine_model_pairs()[0]
+    proxy_started = False
+    omp_patched = False
+
+    class _FakeProcess:
+        pid = 12345
+        returncode = None
+
+        def poll(self):
+            return None
+
+    class _FakeManagedProcess:
+        name = "engine"
+        command = ["engine"]
+        process = _FakeProcess()
+        log_path = tmp_path / "engine.log"
+
+    def fake_start_process(**kwargs):
+        return _FakeManagedProcess()
+
+    def fake_start_proxy_process(**kwargs):
+        nonlocal proxy_started
+        proxy_started = True
+        raise AssertionError("proxy should not start for direct-only smoke")
+
+    def fake_patch_omp_config(**kwargs):
+        nonlocal omp_patched
+        omp_patched = True
+        raise AssertionError("OMP config should not be patched for direct-only smoke")
+
+    monkeypatch.setattr("benchmarks.run_bench.start_process", fake_start_process)
+    monkeypatch.setattr(
+        "benchmarks.run_bench.wait_for_http",
+        lambda *args, **kwargs: {"ok": True, "elapsed_seconds": 0.01},
+    )
+    monkeypatch.setattr("benchmarks.run_bench.sample_process_resource_metrics", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_direct_api_probes",
+        lambda *args, **kwargs: [
+            {
+                "name": "chat_short",
+                "ok": True,
+                "status_code": 200,
+                "elapsed_seconds": 0.01,
+                "ttft_seconds": None,
+                "output_tokens": 3,
+                "tokens_per_second": 300.0,
+                "response_shape": "chat.completion",
+            }
+        ],
+    )
+    monkeypatch.setattr("benchmarks.run_bench.start_proxy_process", fake_start_proxy_process)
+    monkeypatch.setattr("benchmarks.run_bench.patch_omp_config", fake_patch_omp_config)
+    monkeypatch.setattr("benchmarks.run_bench._stop_processes", lambda processes: [])
+
+    result = run_pair(
+        config,
+        pair,
+        tmp_path / "raw",
+        context=PairRunContext(probe_names=("chat_short",), task_names=()),
+    )
+
+    assert result["ok"] is True
+    assert result["api_results"][0]["probe"]["name"] == "chat_short"
+    assert result["omp_results"] == []
+    assert result["proxy_health"] == {}
+    assert result["omp_config"] is None
+    assert proxy_started is False
+    assert omp_patched is False
+
+
 def test_named_context_recall_probes_reserve_tokenizer_headroom(monkeypatch):
     config = load_benchmark_config(Path("configs/engines.yml"))
     pair = config.engine_model_pairs()[0]
@@ -92,6 +165,39 @@ def test_named_context_recall_probes_reserve_tokenizer_headroom(monkeypatch):
     assert {call["name"]: call["target_tokens"] for call in calls} == CONTEXT_RECALL_TOKEN_BUDGETS
 
 
+def test_named_streaming_context_recall_probes_measure_long_prompt_ttft(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def __init__(self, name):
+            self.name = name
+
+        def to_dict(self):
+            return {"name": self.name, "ok": True, "ttft_seconds": 1.23}
+
+    def fake_context_stream_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe(kwargs["name"])
+
+    monkeypatch.setattr("benchmarks.run_bench.run_context_recall_stream_probe", fake_context_stream_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("context_recall_stream_32k", "context_recall_stream_135k", "context_recall_stream_200k"),
+    )
+
+    assert [item["name"] for item in results] == [
+        "context_recall_stream_32k",
+        "context_recall_stream_135k",
+        "context_recall_stream_200k",
+    ]
+    assert {call["name"].replace("_stream", ""): call["target_tokens"] for call in calls} == CONTEXT_RECALL_TOKEN_BUDGETS
+
+
 def test_context_lifecycle_probe_uses_200k_lifecycle_budget(monkeypatch):
     config = load_benchmark_config(Path("configs/engines.yml"))
     pair = config.engine_model_pairs()[0]
@@ -119,6 +225,34 @@ def test_context_lifecycle_probe_uses_200k_lifecycle_budget(monkeypatch):
     assert calls[0]["target_tokens"] == 170_000
     assert calls[0]["head_marker"] == "lifecycle-cedar-200k"
     assert calls[0]["tail_marker"] == "lifecycle-maple-200k"
+
+
+def test_direct_api_probes_include_adversarial_chat_probe(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def to_dict(self):
+            return {"name": "adversarial_chat", "ok": True, "response_shape": "adversarial_chat"}
+
+    def fake_adversarial_chat_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe()
+
+    monkeypatch.setattr("benchmarks.run_bench.run_adversarial_chat_probe", fake_adversarial_chat_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("adversarial_chat",),
+    )
+
+    assert results == [{"name": "adversarial_chat", "ok": True, "response_shape": "adversarial_chat"}]
+    assert calls[0]["base_url"] == "http://127.0.0.1:8000/v1"
+    assert calls[0]["model"] == pair.served_model
+    assert calls[0]["defaults"] == config.request_defaults
 
 
 def test_named_long_context_tool_and_json_probes_use_context_budgets(monkeypatch):
@@ -183,6 +317,153 @@ def test_direct_api_probes_include_required_streaming_tool_probe(monkeypatch):
     )
 
     assert results == [{"name": "tool_required_stream", "ok": True, "response_shape": "valid_stream_tool_calls"}]
+    assert calls[0]["base_url"] == "http://127.0.0.1:8000/v1"
+    assert calls[0]["model"] == pair.served_model
+
+
+def test_direct_api_probes_include_system_required_tool_probe(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def to_dict(self):
+            return {"name": "tool_required_system", "ok": True, "response_shape": "valid_tool_calls"}
+
+    def fake_tool_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe()
+
+    monkeypatch.setattr("benchmarks.run_bench.run_tool_shape_probe", fake_tool_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("tool_required_system",),
+    )
+
+    assert results == [{"name": "tool_required_system", "ok": True, "response_shape": "valid_tool_calls"}]
+    assert calls[0]["required"] is True
+    assert "OpenAI-compatible tool calling" in calls[0]["system_prompt"]
+
+
+def test_direct_api_probes_include_weather_tool_diagnostic(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def to_dict(self):
+            return {"name": "tool_required_weather", "ok": True, "response_shape": "valid_tool_calls"}
+
+    def fake_tool_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe()
+
+    monkeypatch.setattr("benchmarks.run_bench.run_tool_shape_probe", fake_tool_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("tool_required_weather",),
+    )
+
+    assert results == [{"name": "tool_required_weather", "ok": True, "response_shape": "valid_tool_calls"}]
+    assert calls[0]["tool_name"] == "get_current_weather"
+    assert "location" in calls[0]["tool_parameters"]["properties"]
+
+
+def test_direct_api_probes_include_no_tool_choice_diagnostic(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def to_dict(self):
+            return {"name": "tool_no_choice", "ok": True, "response_shape": "valid_tool_calls"}
+
+    def fake_tool_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe()
+
+    monkeypatch.setattr("benchmarks.run_bench.run_tool_shape_probe", fake_tool_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("tool_no_choice",),
+    )
+
+    assert results == [{"name": "tool_no_choice", "ok": True, "response_shape": "valid_tool_calls"}]
+    assert calls[0]["required"] is False
+    assert calls[0]["include_tool_choice"] is False
+    assert "reject the tool_choice parameter" in calls[0]["system_prompt"]
+
+
+def test_direct_api_probes_include_deepseek_dsml_tool_probe(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def __init__(self, name):
+            self.name = name
+
+        def to_dict(self):
+            return {"name": self.name, "ok": True, "response_shape": "valid_dsml_tool_calls"}
+
+    def fake_deepseek_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe(kwargs.get("name", "deepseek_dsml_tool_required"))
+
+    monkeypatch.setattr("benchmarks.run_bench.run_deepseek_v4_dsml_tool_probe", fake_deepseek_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("deepseek_dsml_tool_required", "deepseek_dsml_thinking_tool_required"),
+    )
+
+    assert results == [
+        {"name": "deepseek_dsml_tool_required", "ok": True, "response_shape": "valid_dsml_tool_calls"},
+        {"name": "deepseek_dsml_thinking_tool_required", "ok": True, "response_shape": "valid_dsml_tool_calls"},
+    ]
+    assert calls[0]["base_url"] == "http://127.0.0.1:8000/v1"
+    assert calls[0]["model"] == pair.served_model
+    assert calls[0].get("thinking_mode") is None
+    assert calls[1]["name"] == "deepseek_dsml_thinking_tool_required"
+    assert calls[1]["thinking_mode"] == "thinking"
+
+
+def test_direct_api_probes_include_deepseek_legacy_tool_probe(monkeypatch):
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    pair = config.engine_model_pairs()[0]
+    calls = []
+
+    class _FakeProbe:
+        def to_dict(self):
+            return {"name": "deepseek_legacy_tool_required", "ok": True, "response_shape": "valid_deepseek_tool_calls"}
+
+    def fake_deepseek_probe(**kwargs):
+        calls.append(kwargs)
+        return _FakeProbe()
+
+    monkeypatch.setattr("benchmarks.run_bench.run_deepseek_legacy_tool_probe", fake_deepseek_probe)
+
+    results = run_direct_api_probes(
+        config,
+        pair,
+        "http://127.0.0.1:8000/v1",
+        probe_names=("deepseek_legacy_tool_required",),
+    )
+
+    assert results == [
+        {"name": "deepseek_legacy_tool_required", "ok": True, "response_shape": "valid_deepseek_tool_calls"}
+    ]
     assert calls[0]["base_url"] == "http://127.0.0.1:8000/v1"
     assert calls[0]["model"] == pair.served_model
 
@@ -440,6 +721,7 @@ def test_run_pair_uses_profile_context_and_restores_omp_config(monkeypatch, tmp_
         restore_omp_config=True,
         request_timeout_seconds=900,
         context_window=135168,
+        proxy_stream_heartbeat_seconds=30.0,
         omp_provider_name="bench-rapid-profile",
         omp_provider_context_window=32768,
         omp_provider_max_tokens=2048,
@@ -504,6 +786,7 @@ def test_run_pair_uses_profile_context_and_restores_omp_config(monkeypatch, tmp_
     assert start_calls[0]["env"]["HOME"].endswith(".cache/engines/rapid-mlx-qwen3.5-4b-baseline-hermes/home")
     assert start_calls[0]["env"]["SWIFTLM_TOP_K"] == "6"
     assert "rapid-mlx-qwen3.5-4b-baseline-hermes.jsonl" in " ".join(start_calls[1]["command"])
+    assert start_calls[1]["command"][-2:] == ["--stream-heartbeat-seconds", "30.0"]
     assert probe_calls[0]["served_model"] == "served-profile"
     assert probe_calls[0]["probe_names"] == ("chat_short",)
     assert probe_calls[0]["request_timeout_seconds"] == 900
@@ -673,6 +956,7 @@ def test_run_pair_uses_context_omp_task_timeout(monkeypatch, tmp_path):
     omp_calls = []
 
     monkeypatch.setattr("benchmarks.run_bench.start_process", lambda **kwargs: managed.pop(0))
+    monkeypatch.setattr("benchmarks.run_bench.is_tcp_port_open", lambda host, port: False)
     monkeypatch.setattr(
         "benchmarks.run_bench.wait_for_http",
         lambda url, timeout_seconds, **kwargs: {"ok": True, "url": url},
@@ -826,7 +1110,7 @@ def test_run_pair_stops_omp_after_fail_fast_task_failure(monkeypatch, tmp_path):
 def test_run_pair_records_process_resource_metrics(monkeypatch, tmp_path):
     config = load_benchmark_config(Path("configs/engines.yml"))
     pair = next(pair for pair in config.engine_model_pairs() if pair.engine.name == "rapid-mlx")
-    context = PairRunContext(task_names=(), probe_names=())
+    context = PairRunContext(task_names=("read_value",), probe_names=())
     managed = [_FakeManaged("engine"), _FakeManaged("proxy")]
     phases = []
 
@@ -853,6 +1137,17 @@ def test_run_pair_records_process_resource_metrics(monkeypatch, tmp_path):
     monkeypatch.setattr("benchmarks.run_bench.sample_process_resource_metrics", fake_sample)
     monkeypatch.setattr("benchmarks.run_bench.run_direct_api_probes", lambda *args, **kwargs: [])
     monkeypatch.setattr("benchmarks.run_bench.patch_omp_config", lambda **kwargs: {"backup_path": "backup"})
+    monkeypatch.setattr(
+        "benchmarks.run_bench.run_omp_task",
+        lambda **kwargs: {
+            "engine": pair.engine.name,
+            "model": pair.model.name,
+            "task": kwargs["task_name"],
+            "ok": True,
+            "parsed": {"tool_execution_count": 1, "tool_names": ["read"]},
+            "validation": {"ok": True},
+        },
+    )
 
     result = run_pair(config, pair, tmp_path, context=context)
 

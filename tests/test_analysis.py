@@ -2,6 +2,8 @@ import json
 import os
 from pathlib import Path
 
+from conftest import record, write_jsonl
+
 from benchmarks.analysis import (
     analyze_experiment_run,
     find_latest_experiment_run,
@@ -13,11 +15,11 @@ from benchmarks.analysis import (
 
 def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_output(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="rapid-smoke", run_count=2),
-            _record(
+            record("run_started", run_id="run-1", mode="rapid-smoke", run_count=2),
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="baseline",
@@ -27,7 +29,7 @@ def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_ou
                 tasks=["read_value", "fix_test"],
                 probes=["chat_short", "tool_shape"],
             ),
-            _record(
+            record(
                 "api_probe_result",
                 run_id="run-1",
                 profile="baseline",
@@ -40,9 +42,10 @@ def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_ou
                     "response_shape": "chat",
                     "status_code": 200,
                     "tokens_per_second": 50.0,
+                    "response_excerpt": "hello from the probe",
                 },
             ),
-            _record(
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="baseline",
@@ -70,7 +73,7 @@ def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_ou
                     },
                 },
             ),
-            _record(
+            record(
                 "profile_score",
                 run_id="run-1",
                 profile="baseline",
@@ -80,7 +83,7 @@ def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_ou
                 ok=False,
                 score={"total": 0.61, "buckets": {"tool_behavior": 0.5, "speed": 0.4}},
             ),
-            _record(
+            record(
                 "profile_completed",
                 run_id="run-1",
                 profile="baseline",
@@ -90,7 +93,7 @@ def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_ou
                 ok=False,
                 failures=["fix_test failed"],
             ),
-            _record(
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="turboquant",
@@ -102,6 +105,9 @@ def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_ou
     )
 
     analysis = analyze_experiment_run(run_root)
+
+    probe = analysis["profiles"][0]["api_probes"][0]
+    assert probe["response_excerpt"] == "hello from the probe"
 
     assert analysis["run_id"] == "run-1"
     assert analysis["status"] == "in_progress"
@@ -129,11 +135,11 @@ def test_analyze_experiment_run_summarizes_in_progress_profiles_without_large_ou
 
 def test_analyze_experiment_run_summarizes_assistant_turn_metrics(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="omlx-smoke", run_count=1),
-            _record(
+            record("run_started", run_id="run-1", mode="omlx-smoke", run_count=1),
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="omlx-ssd-cache",
@@ -173,11 +179,11 @@ def test_analyze_experiment_run_summarizes_assistant_turn_metrics(tmp_path: Path
 
 def test_analyze_experiment_run_preserves_retry_metadata_without_large_attempt_output(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="gemma-fast-retry-gate", run_count=1),
-            _record(
+            record("run_started", run_id="run-1", mode="gemma-fast-retry-gate", run_count=1),
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="vllm-gemma4-retry-ctx-32k",
@@ -186,7 +192,7 @@ def test_analyze_experiment_run_preserves_retry_metadata_without_large_attempt_o
                 served_model="gemma",
                 retry_attempts=3,
             ),
-            _record(
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="vllm-gemma4-retry-ctx-32k",
@@ -230,7 +236,7 @@ def test_analyze_experiment_run_preserves_retry_metadata_without_large_attempt_o
                     ],
                 },
             ),
-            _record(
+            record(
                 "omp_retry_result",
                 run_id="run-1",
                 profile="vllm-gemma4-retry-ctx-32k",
@@ -257,11 +263,11 @@ def test_analyze_experiment_run_preserves_retry_metadata_without_large_attempt_o
 
 def test_analyze_experiment_run_synthesizes_profile_failures_from_child_results(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
-            _record(
+            record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="stream-interval-8",
@@ -269,7 +275,7 @@ def test_analyze_experiment_run_synthesizes_profile_failures_from_child_results(
                 model="qwen3.5-4b",
                 served_model="rapid-stream",
             ),
-            _record(
+            record(
                 "api_probe_result",
                 run_id="run-1",
                 profile="stream-interval-8",
@@ -278,7 +284,7 @@ def test_analyze_experiment_run_synthesizes_profile_failures_from_child_results(
                 served_model="rapid-stream",
                 probe={"name": "tool_shape", "ok": False, "error": "plain text response"},
             ),
-            _record(
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="stream-interval-8",
@@ -292,7 +298,7 @@ def test_analyze_experiment_run_synthesizes_profile_failures_from_child_results(
                     "validation": {"ok": False, "reason": "no read tool"},
                 },
             ),
-            _record(
+            record(
                 "profile_completed",
                 run_id="run-1",
                 profile="stream-interval-8",
@@ -302,7 +308,7 @@ def test_analyze_experiment_run_synthesizes_profile_failures_from_child_results(
                 ok=False,
                 failures=[],
             ),
-            _record("run_completed", run_id="run-1", mode="rapid-smoke", ok=False),
+            record("run_completed", run_id="run-1", mode="rapid-smoke", ok=False),
         ],
     )
 
@@ -319,11 +325,11 @@ def test_analyze_experiment_run_synthesizes_profile_failures_from_child_results(
 
 def test_analyze_experiment_run_classifies_omp_context_limit_failures(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="omlx-smoke", run_count=1),
-            _record(
+            record("run_started", run_id="run-1", mode="omlx-smoke", run_count=1),
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="omlx-no-cache",
@@ -331,7 +337,7 @@ def test_analyze_experiment_run_classifies_omp_context_limit_failures(tmp_path: 
                 model="qwen3.5-4b",
                 served_model="Qwen3.5-4B-MLX-4bit",
             ),
-            _record(
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="omlx-no-cache",
@@ -346,7 +352,7 @@ def test_analyze_experiment_run_classifies_omp_context_limit_failures(tmp_path: 
                     "validation": {"ok": False},
                 },
             ),
-            _record(
+            record(
                 "profile_completed",
                 run_id="run-1",
                 profile="omlx-no-cache",
@@ -356,7 +362,7 @@ def test_analyze_experiment_run_classifies_omp_context_limit_failures(tmp_path: 
                 ok=False,
                 failures=["omp task read_value validation failed", "omp task read_value used no tools"],
             ),
-            _record("run_completed", run_id="run-1", mode="omlx-smoke", ok=False),
+            record("run_completed", run_id="run-1", mode="omlx-smoke", ok=False),
         ],
     )
 
@@ -372,12 +378,12 @@ def test_analyze_experiment_run_classifies_omp_context_limit_failures(tmp_path: 
 
 def test_render_analysis_prompt_contains_evidence_guidance_and_rankings(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
-            _record("run_completed", run_id="run-1", mode="rapid-smoke", ok=True),
-            _record(
+            record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
+            record("run_completed", run_id="run-1", mode="rapid-smoke", ok=True),
+            record(
                 "profile_score",
                 run_id="run-1",
                 profile="baseline",
@@ -400,11 +406,11 @@ def test_render_analysis_prompt_contains_evidence_guidance_and_rankings(tmp_path
 
 def test_rankings_prioritize_promotable_profiles_over_failed_higher_scores(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="vllm-mlx-large-gate", run_count=2),
-            _record(
+            record("run_started", run_id="run-1", mode="vllm-mlx-large-gate", run_count=2),
+            record(
                 "profile_score",
                 run_id="run-1",
                 profile="failed-fast",
@@ -413,7 +419,7 @@ def test_rankings_prioritize_promotable_profiles_over_failed_higher_scores(tmp_p
                 score={"total": 0.99, "buckets": {"reliability": 0.9}},
                 ok=False,
             ),
-            _record(
+            record(
                 "profile_score",
                 run_id="run-1",
                 profile="passes-gate",
@@ -437,11 +443,11 @@ def test_rankings_prioritize_promotable_profiles_over_failed_higher_scores(tmp_p
 
 def test_analyze_experiment_run_flags_excessive_tool_loop_tasks(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="omlx-large-gate", run_count=1),
-            _record(
+            record("run_started", run_id="run-1", mode="omlx-large-gate", run_count=1),
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="omlx-qwen-a3b-ssd-cache-ctx-200k",
@@ -450,7 +456,7 @@ def test_analyze_experiment_run_flags_excessive_tool_loop_tasks(tmp_path: Path):
                 served_model="Qwen3.6-35B-A3B-4bit",
                 tasks=["fix_test_minimal"],
             ),
-            _record(
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="omlx-qwen-a3b-ssd-cache-ctx-200k",
@@ -465,7 +471,7 @@ def test_analyze_experiment_run_flags_excessive_tool_loop_tasks(tmp_path: Path):
                     "validation": {"ok": True, "final_text": "1 passed"},
                 },
             ),
-            _record(
+            record(
                 "profile_score",
                 run_id="run-1",
                 profile="omlx-qwen-a3b-ssd-cache-ctx-200k",
@@ -475,7 +481,7 @@ def test_analyze_experiment_run_flags_excessive_tool_loop_tasks(tmp_path: Path):
                 ok=True,
                 score={"total": 0.92, "buckets": {"tool_behavior": 1.0}},
             ),
-            _record(
+            record(
                 "profile_completed",
                 run_id="run-1",
                 profile="omlx-qwen-a3b-ssd-cache-ctx-200k",
@@ -485,7 +491,7 @@ def test_analyze_experiment_run_flags_excessive_tool_loop_tasks(tmp_path: Path):
                 ok=True,
                 failures=[],
             ),
-            _record("run_completed", run_id="run-1", mode="omlx-large-gate", ok=True),
+            record("run_completed", run_id="run-1", mode="omlx-large-gate", ok=True),
         ],
     )
 
@@ -501,11 +507,11 @@ def test_analyze_experiment_run_flags_excessive_tool_loop_tasks(tmp_path: Path):
 
 def test_analyze_experiment_run_reports_small_tool_overage_as_warning(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="mlx-decision-stack", run_count=1),
-            _record(
+            record("run_started", run_id="run-1", mode="mlx-decision-stack", run_count=1),
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -514,7 +520,7 @@ def test_analyze_experiment_run_reports_small_tool_overage_as_warning(tmp_path: 
                 served_model="qwen-a3b-200k",
                 tasks=["bash_fact"],
             ),
-            _record(
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -529,7 +535,7 @@ def test_analyze_experiment_run_reports_small_tool_overage_as_warning(tmp_path: 
                     "validation": {"ok": True, "final_text": "18"},
                 },
             ),
-            _record(
+            record(
                 "profile_score",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -539,7 +545,7 @@ def test_analyze_experiment_run_reports_small_tool_overage_as_warning(tmp_path: 
                 ok=True,
                 score={"total": 0.91, "buckets": {"tool_behavior": 0.92}},
             ),
-            _record(
+            record(
                 "profile_completed",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -549,7 +555,7 @@ def test_analyze_experiment_run_reports_small_tool_overage_as_warning(tmp_path: 
                 ok=True,
                 failures=[],
             ),
-            _record("run_completed", run_id="run-1", mode="mlx-decision-stack", ok=True),
+            record("run_completed", run_id="run-1", mode="mlx-decision-stack", ok=True),
         ],
     )
 
@@ -566,11 +572,11 @@ def test_analyze_experiment_run_reports_small_tool_overage_as_warning(tmp_path: 
 
 def test_analyze_experiment_run_reclassifies_legacy_small_tool_overage_failure(tmp_path: Path):
     run_root = tmp_path / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="mlx-decision-stack", run_count=1),
-            _record(
+            record("run_started", run_id="run-1", mode="mlx-decision-stack", run_count=1),
+            record(
                 "profile_started",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -579,7 +585,7 @@ def test_analyze_experiment_run_reclassifies_legacy_small_tool_overage_failure(t
                 served_model="qwen-a3b-200k",
                 tasks=["bash_fact"],
             ),
-            _record(
+            record(
                 "omp_task_result",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -594,7 +600,7 @@ def test_analyze_experiment_run_reclassifies_legacy_small_tool_overage_failure(t
                     "validation": {"ok": True, "final_text": "18"},
                 },
             ),
-            _record(
+            record(
                 "profile_score",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -604,7 +610,7 @@ def test_analyze_experiment_run_reclassifies_legacy_small_tool_overage_failure(t
                 ok=False,
                 score={"total": 0.91, "buckets": {"tool_behavior": 0.92}},
             ),
-            _record(
+            record(
                 "profile_completed",
                 run_id="run-1",
                 profile="vllm-qwen-a3b-prefill-4096-ctx-200k",
@@ -628,11 +634,11 @@ def test_analyze_experiment_run_reclassifies_legacy_small_tool_overage_failure(t
 
 def test_write_analysis_outputs_creates_json_and_prompt_files(tmp_path: Path):
     run_root = tmp_path / "benchmarks" / "raw" / "run-1"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
-            _record("run_completed", run_id="run-1", mode="rapid-smoke", ok=True),
+            record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
+            record("run_completed", run_id="run-1", mode="rapid-smoke", ok=True),
         ],
     )
 
@@ -649,8 +655,8 @@ def test_write_analysis_outputs_creates_json_and_prompt_files(tmp_path: Path):
 def test_find_latest_experiment_run_uses_analytics_mtime(tmp_path: Path):
     old_path = tmp_path / "raw" / "local-llm-experiment-rapid-smoke-20260503-100000" / "analytics.jsonl"
     new_path = tmp_path / "raw" / "local-llm-experiment-rapid-smoke-20260503-110000" / "analytics.jsonl"
-    _write_jsonl(old_path, [_record("run_started", run_id="old")])
-    _write_jsonl(new_path, [_record("run_started", run_id="new")])
+    write_jsonl(old_path, [record("run_started", run_id="old")])
+    write_jsonl(new_path, [record("run_started", run_id="new")])
     os.utime(old_path, (1, 1))
     os.utime(new_path, (2, 2))
 
@@ -659,11 +665,11 @@ def test_find_latest_experiment_run_uses_analytics_mtime(tmp_path: Path):
 
 def test_analysis_cli_defaults_to_latest_run(tmp_path: Path, capsys):
     run_root = tmp_path / "raw" / "local-llm-experiment-rapid-smoke-20260503-110000"
-    _write_jsonl(
+    write_jsonl(
         run_root / "analytics.jsonl",
         [
-            _record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
-            _record("run_completed", run_id="run-1", mode="rapid-smoke", ok=True),
+            record("run_started", run_id="run-1", mode="rapid-smoke", run_count=1),
+            record("run_completed", run_id="run-1", mode="rapid-smoke", ok=True),
         ],
     )
 
@@ -674,17 +680,3 @@ def test_analysis_cli_defaults_to_latest_run(tmp_path: Path, capsys):
     assert "run-1" in output
     assert (tmp_path / "analysis" / "run-1.analysis.json").is_file()
     assert (tmp_path / "analysis" / "run-1.prompt.md").is_file()
-
-
-def _record(record_type: str, **fields):
-    return {
-        "schema_version": 1,
-        "record_type": record_type,
-        "timestamp": "2026-05-03T20:00:00+00:00",
-        **fields,
-    }
-
-
-def _write_jsonl(path: Path, records: list[dict]):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(json.dumps(record, sort_keys=True) for record in records) + "\n", encoding="utf-8")

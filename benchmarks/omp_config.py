@@ -10,6 +10,7 @@ from typing import Any, Mapping
 import yaml
 
 from benchmarks.config import EngineConfig, ModelConfig
+from benchmarks.utils import dedupe_simple
 
 
 OMP_CONFIG_PATH = Path.home() / ".omp" / "agent" / "config.yml"
@@ -100,6 +101,8 @@ def patch_omp_config(
     backup_root: Path = Path("backups/omp"),
     diff_root: Path = Path("reports/benchmarks"),
     settings_overrides: Mapping[str, Any] | None = None,
+    model_roles: Mapping[str, str] | None = None,
+    prepend_provider_order: bool = False,
 ) -> dict[str, str]:
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     before_config = config_path.read_text() if config_path.exists() else ""
@@ -111,6 +114,7 @@ def patch_omp_config(
     enabled = _list_setting(config_data, "enabledModels")
     order = _list_setting(config_data, "modelProviderOrder")
     _apply_benchmark_settings(config_data, settings_overrides=settings_overrides)
+    roles = _mapping_setting(config_data, "modelRoles") if model_roles else None
 
     for raw_entry in entries:
         entry = _normalize_entry(raw_entry)
@@ -135,8 +139,14 @@ def patch_omp_config(
 
         enabled_model = f"{provider_name}/{served_model}"
         legacy_enabled_model = f"{provider_name}/{model.name}"
-        enabled[:] = _dedupe([item for item in [*enabled, enabled_model] if item != legacy_enabled_model])
-        order[:] = _dedupe([*order, provider_name])
+        enabled[:] = dedupe_simple([item for item in [*enabled, enabled_model] if item != legacy_enabled_model])
+        if prepend_provider_order:
+            order[:] = dedupe_simple([provider_name, *[item for item in order if item != provider_name]])
+        else:
+            order[:] = dedupe_simple([*order, provider_name])
+
+    if roles is not None:
+        roles.update({str(key): str(value) for key, value in model_roles.items()})
 
     after_config = yaml.safe_dump(config_data, sort_keys=False)
     after_models = yaml.safe_dump(models_data, sort_keys=False)
@@ -280,13 +290,6 @@ def _merge_provider_model(existing: Any, provider: dict[str, Any]) -> dict[str, 
     merged["models"] = [model_by_id[model_id] for model_id in model_order]
     return merged
 
-
-def _dedupe(values: list[Any]) -> list[Any]:
-    deduped: list[Any] = []
-    for value in values:
-        if value not in deduped:
-            deduped.append(value)
-    return deduped
 
 
 def _unified_diff(before: str, after: str, config_path: Path) -> str:

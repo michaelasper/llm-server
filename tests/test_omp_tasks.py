@@ -83,6 +83,90 @@ def test_read_code_body_value_prompt_mentions_raw_selector(tmp_path: Path):
     assert result["ok"] is True
 
 
+def test_state_tracking_log_fixture_and_validator(tmp_path: Path):
+    workspace = create_task_workspace("state_tracking_log", tmp_path)
+    prompt = prompt_for_task("state_tracking_log")
+
+    assert "workflow_events.log" in prompt
+    assert "001 set phase=implementation" in (workspace / "workflow_events.log").read_text()
+    result = validate_task(
+        "state_tracking_log",
+        workspace,
+        "owner=leo phase=review priority=high blockers=deploy,tests",
+    )
+
+    assert result["ok"] is True
+
+
+def test_state_tracking_log_accepts_equivalent_blocker_order(tmp_path: Path):
+    workspace = create_task_workspace("state_tracking_log", tmp_path)
+    result = validate_task(
+        "state_tracking_log",
+        workspace,
+        "owner=leo, phase=review, priority=high, blockers=[tests,deploy]",
+    )
+
+    assert result["ok"] is True
+    assert result["state"]["blockers"] == ["deploy", "tests"]
+
+
+def test_agentic_sequence_fixture_and_validator(tmp_path: Path):
+    workspace = create_task_workspace("agentic_sequence", tmp_path)
+    prompt = prompt_for_task("agentic_sequence")
+
+    assert "one session" in prompt
+    assert "FEATURE_GATE_TOKEN" in (workspace / "src" / "config.py").read_text()
+    (workspace / "app" / "limits.py").write_text(
+        "REQUEST_TIMEOUT_SECONDS = 90\n"
+        "MAX_RETRIES = 3\n"
+    )
+    (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
+    result = validate_task(
+        "agentic_sequence",
+        workspace,
+        "token=cobalt-29\nstate=owner=leo phase=review priority=high blockers=deploy,tests\nsum=18\npytest=passed",
+        parsed={"tool_names": ["read", "bash", "edit"]},
+    )
+
+    assert result["ok"] is True
+
+
+def test_agentic_sequence_accepts_reversed_final_blocker_order(tmp_path: Path):
+    workspace = create_task_workspace("agentic_sequence", tmp_path)
+    (workspace / "app" / "limits.py").write_text(
+        "REQUEST_TIMEOUT_SECONDS = 90\n"
+        "MAX_RETRIES = 3\n"
+    )
+    (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
+    result = validate_task(
+        "agentic_sequence",
+        workspace,
+        "token=cobalt-29, state=owner=leo,phase=review,priority=high,blockers=tests,deploy, sum=18, pytest=passed",
+        parsed={"tool_names": ["read", "bash", "edit"]},
+    )
+
+    assert result["ok"] is True
+    assert result["state"]["blockers"] == ["deploy", "tests"]
+
+
+def test_agentic_sequence_rejects_stale_blockers(tmp_path: Path):
+    workspace = create_task_workspace("agentic_sequence", tmp_path)
+    (workspace / "app" / "limits.py").write_text(
+        "REQUEST_TIMEOUT_SECONDS = 90\n"
+        "MAX_RETRIES = 3\n"
+    )
+    (workspace / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
+    result = validate_task(
+        "agentic_sequence",
+        workspace,
+        "token=cobalt-29, state=owner=leo phase=review priority=high blockers=cache,tests,deploy, sum=18, pytest=passed",
+        parsed={"tool_names": ["read", "bash", "edit"]},
+    )
+
+    assert result["ok"] is False
+    assert result["state"]["blockers_ok"] is False
+
+
 def test_grep_multi_symbol_fixture_and_validator(tmp_path: Path):
     workspace = create_task_workspace("grep_multi_symbol", tmp_path)
     result = validate_task("grep_multi_symbol", workspace, "src/services/target_service.py")
@@ -102,16 +186,13 @@ def test_bash_fact_is_semantic_sum_without_required_shell_tool(tmp_path: Path):
     assert "missing_required_tools" not in result
 
 
-def test_bash_sum_required_requires_bash_tool(tmp_path: Path):
+def test_bash_sum_required_is_legacy_semantic_sum_without_required_shell_tool(tmp_path: Path):
     workspace = create_task_workspace("bash_sum_required", tmp_path)
 
-    missing = validate_task("bash_sum_required", workspace, "18", parsed={"tool_names": ["read"]})
-    present = validate_task("bash_sum_required", workspace, "18", parsed={"tool_names": ["bash"]})
+    result = validate_task("bash_sum_required", workspace, "18", parsed={"tool_names": ["read"]})
 
-    assert missing["ok"] is False
-    assert missing["missing_required_tools"] == ["bash"]
-    assert missing["failure_kind"] == "missing_required_tool"
-    assert present["ok"] is True
+    assert result["ok"] is True
+    assert "missing_required_tools" not in result
 
 
 def test_bash_filter_count_prompt_uses_allowed_shell_counting_command():

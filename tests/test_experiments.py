@@ -57,6 +57,77 @@ def test_load_experiment_manifest_expands_rapid_smoke_profiles():
     assert all(run.cache_namespace.endswith(run.profile.name) for run in runs)
 
 
+def test_expand_kir_ai_origin_main_smoke_uses_direct_api_only():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "kir-ai-origin-main-smoke")
+
+    assert [(run.engine.name, run.model.name, run.profile.name) for run in runs] == [
+        ("kir-ai-origin-main", "kir-ai-deterministic", "kir-ai-deterministic-smoke")
+    ]
+    run = runs[0]
+    assert run.served_model == "local-qwen36"
+    assert run.probes == ("chat_short", "chat_stream", "throughput_short")
+    assert run.tasks == ()
+    assert run.fail_fast_probes == ("chat_short", "chat_stream")
+    assert run.fail_fast_tasks == ()
+    assert run.request_timeout_seconds == 60
+    assert run.task_timeout_seconds == 120
+    assert run.omp_overrides == {}
+    assert "--revision" in run.command
+    assert "origin/main" in run.command
+    assert "--deterministic-test-backend" in run.command
+
+
+def test_expand_kir_ai_origin_main_adversarial_chat_uses_mlx_inference_backend():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "kir-ai-origin-main-adversarial-chat")
+
+    assert [(run.engine.name, run.model.name, run.profile.name) for run in runs] == [
+        ("kir-ai-origin-main", "kir-ai-qwen36-27b-mlx", "kir-ai-qwen36-27b-mlx-adversarial-chat")
+    ]
+    run = runs[0]
+    assert run.served_model == "local-qwen36-27b"
+    assert run.probes == ("chat_short", "adversarial_chat")
+    assert run.tasks == ()
+    assert run.fail_fast_probes == ("chat_short",)
+    assert run.fail_fast_tasks == ()
+    assert run.request_timeout_seconds == 90
+    assert run.task_timeout_seconds == 180
+    assert run.omp_overrides == {}
+    assert "--deterministic-test-backend" not in run.command
+    assert run.command[run.command.index("--model-id") + 1] == "local-qwen36-27b"
+    assert run.command[run.command.index("--hf-snapshot") + 1] == "mlx-community/Qwen3.6-27B-4bit"
+    assert run.command[run.command.index("--loader") + 1] == "mlx"
+    assert run.command[run.command.index("--family") + 1] == "qwen"
+    assert "--start-mlx-server" in run.command
+
+
+def test_expand_kir_ai_origin_main_omp_smoke_preserves_origin_main_engine():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "kir-ai-origin-main-omp-smoke")
+
+    assert [(run.engine.name, run.model.name, run.profile.name) for run in runs] == [
+        ("kir-ai-origin-main", "kir-ai-deterministic", "kir-ai-deterministic-omp-smoke")
+    ]
+    run = runs[0]
+    assert run.served_model == "local-qwen36"
+    assert run.probes == ("chat_short", "tool_required", "json_object")
+    assert run.tasks == ("read_value",)
+    assert run.fail_fast_probes == ("chat_short",)
+    assert run.fail_fast_tasks == ("read_value",)
+    assert run.omp_overrides["provider_name"] == "bench-kir-ai-origin-main"
+    assert run.omp_overrides["provider_context_window"] == 8192
+    assert run.omp_overrides["provider_max_tokens"] == 256
+    assert run.omp_overrides["tools"] == ("read", "bash", "edit", "grep", "find")
+    assert "--deterministic-test-backend" in run.command
+
+
 def test_expand_rapid_overnight_includes_4b_and_9b_models():
     benchmark = load_benchmark_config(Path("configs/engines.yml"))
     experiments = load_experiment_config(Path("configs/experiments.yml"))
@@ -224,6 +295,29 @@ def test_expand_rapid_0615_omp_compat_gate_targets_single_shared_cache_profile()
     assert runs[0].post_task_probes == ("tool_required_stream", "tool_required", "json_object", "context_recall_32k")
 
 
+def test_expand_rapid_0615_repo_config_repair_loop_gate_targets_hung_profile():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "rapid-0615-repo-config-repair-loop-gate")
+
+    assert [(run.engine.name, run.model.name, run.profile.name) for run in runs] == [
+        ("rapid-mlx", "qwen3.6-35b-a3b-mlx-4bit", "rapid-0615-qwen35-turbo-paged-32k-control")
+    ]
+    run = runs[0]
+    assert run.context_window == 32768
+    assert run.task_timeout_seconds == 300
+    assert run.request_timeout_seconds == 1200
+    assert run.fail_fast_probes == ("tool_required", "tool_required_stream", "json_object")
+    assert run.fail_fast_tasks == ("repo_config_repair",)
+    assert run.probes == ("tool_required", "tool_required_stream", "json_object")
+    assert run.post_task_probes == ("tool_required_stream", "tool_required", "json_object")
+    assert run.tasks == ("repo_config_repair",)
+    assert "--kv-cache-turboquant" in run.command
+    assert "--use-paged-cache" in run.command
+    assert run.omp_overrides["provider_name"] == "bench-rapid-mlx-0615-qwen35-turbo-paged"
+
+
 def test_expand_rapid_0615_context_gate_targets_135k_candidates():
     benchmark = load_benchmark_config(Path("configs/engines.yml"))
     experiments = load_experiment_config(Path("configs/experiments.yml"))
@@ -233,6 +327,7 @@ def test_expand_rapid_0615_context_gate_targets_135k_candidates():
 
     assert list(by_profile) == [
         "rapid-0615-qwen35-kv4-135k",
+        "rapid-0615-qwen35-kv4-pflash-135k",
         "rapid-0615-qwen35-turbo-paged-135k-control",
         "rapid-0615-qwen35-kv4-pin-system-135k",
     ]
@@ -259,10 +354,89 @@ def test_expand_rapid_0615_context_gate_targets_135k_candidates():
         by_profile["rapid-0615-qwen35-kv4-135k"].command.index("--prefill-step-size") + 1
     ] == "4096"
     assert "--kv-cache-quantization" in by_profile["rapid-0615-qwen35-kv4-135k"].command
+    assert by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command[
+        by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command.index("--pflash") + 1
+    ] == "auto"
+    assert by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command[
+        by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command.index("--pflash-keep-ratio") + 1
+    ] == "0.20"
+    assert "--kv-cache-quantization" in by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command
     assert "--pin-system-prompt" in by_profile["rapid-0615-qwen35-kv4-pin-system-135k"].command
     assert by_profile["rapid-0615-qwen35-turbo-paged-135k-control"].command[
         by_profile["rapid-0615-qwen35-turbo-paged-135k-control"].command.index("--max-cache-blocks") + 1
     ] == "4096"
+
+
+def test_expand_rapid_pflash_ttft_gate_compares_qwen36_27b_and_35b_control_and_pflash():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "rapid-pflash-ttft-gate")
+    by_profile = {run.profile.name: run for run in runs}
+
+    assert list(by_profile) == [
+        "rapid-0615-qwen27-kv4-135k",
+        "rapid-0615-qwen27-kv4-pflash-135k",
+        "rapid-0615-qwen35-kv4-135k",
+        "rapid-0615-qwen35-kv4-pflash-135k",
+    ]
+    assert {run.engine.name for run in runs} == {"rapid-mlx"}
+    assert [(run.model.name, run.profile.name) for run in runs] == [
+        ("qwen3.6-27b-mlx-4bit", "rapid-0615-qwen27-kv4-135k"),
+        ("qwen3.6-27b-mlx-4bit", "rapid-0615-qwen27-kv4-pflash-135k"),
+        ("qwen3.6-35b-a3b-mlx-4bit", "rapid-0615-qwen35-kv4-135k"),
+        ("qwen3.6-35b-a3b-mlx-4bit", "rapid-0615-qwen35-kv4-pflash-135k"),
+    ]
+    assert all(run.context_window == 135168 for run in runs)
+    assert all(run.request_timeout_seconds == 300 for run in runs)
+    assert all(run.tasks == () for run in runs)
+    assert all(
+        run.probes == ("chat_stream", "context_recall_stream_135k", "json_object_135k", "tool_required_135k")
+        for run in runs
+    )
+    assert all(
+        run.fail_fast_probes == ("context_recall_stream_135k", "json_object_135k", "tool_required_135k")
+        for run in runs
+    )
+    assert "--pflash" not in by_profile["rapid-0615-qwen27-kv4-135k"].command
+    assert by_profile["rapid-0615-qwen27-kv4-pflash-135k"].command[
+        by_profile["rapid-0615-qwen27-kv4-pflash-135k"].command.index("--pflash") + 1
+    ] == "auto"
+    assert "--pflash" not in by_profile["rapid-0615-qwen35-kv4-135k"].command
+    assert by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command[
+        by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command.index("--pflash") + 1
+    ] == "auto"
+
+
+def test_expand_rapid_pflash_agentic_stress_gate_compares_qwen35_agent_workflows():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "rapid-pflash-agentic-stress-gate")
+    by_profile = {run.profile.name: run for run in runs}
+
+    assert list(by_profile) == [
+        "rapid-0615-qwen35-kv4-135k",
+        "rapid-0615-qwen35-kv4-pflash-135k",
+    ]
+    assert [(run.model.name, run.profile.name) for run in runs] == [
+        ("qwen3.6-35b-a3b-mlx-4bit", "rapid-0615-qwen35-kv4-135k"),
+        ("qwen3.6-35b-a3b-mlx-4bit", "rapid-0615-qwen35-kv4-pflash-135k"),
+    ]
+    assert all(run.context_window == 135168 for run in runs)
+    assert all(run.request_timeout_seconds == 1800 for run in runs)
+    assert all(run.task_timeout_seconds == 900 for run in runs)
+    assert all(run.proxy_stream_heartbeat_seconds == 30.0 for run in runs)
+    assert all(run.fail_fast_tasks == ("agentic_sequence", "repo_config_repair", "deep_config_repair_96k") for run in runs)
+    assert all(run.tasks == ("agentic_sequence", "repo_config_repair", "deep_config_repair_96k") for run in runs)
+    assert all(
+        run.probes == ("chat_stream", "tool_required_135k", "json_object_135k", "context_recall_stream_135k")
+        for run in runs
+    )
+    assert "--pflash" not in by_profile["rapid-0615-qwen35-kv4-135k"].command
+    assert by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command[
+        by_profile["rapid-0615-qwen35-kv4-pflash-135k"].command.index("--pflash") + 1
+    ] == "auto"
 
 
 def test_expand_rapid_risk_keeps_unstable_profiles_out_of_main_smoke():
@@ -276,6 +450,7 @@ def test_expand_rapid_risk_keeps_unstable_profiles_out_of_main_smoke():
         "thinking-enabled",
         "server-deterministic",
         "fast-prefill-4096",
+        "pflash-auto",
         "stream-interval-8",
         "pin-system-prompt",
         "cache-memory-35pct",
@@ -657,6 +832,239 @@ def test_expand_vllm_mlx_qwen35b_production_gate_promotes_4096_and_repo_repair_t
         "grep",
         "find",
     )
+
+
+def test_expand_vllm_mlx_qwen_quality_gate_compares_dense_27b_against_35b_a3b():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "vllm-mlx-qwen-quality-gate")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert experiments.run_modes["vllm-mlx-qwen-quality-gate"].run_order == "profile"
+    assert names == [
+        ("vllm-mlx", "qwen3.6-27b-mlx-4bit", "vllm-qwen27-overnight-135k-4096-control"),
+        ("vllm-mlx", "qwen3.6-35b-a3b-mlx-4bit", "vllm-qwen35-overnight-135k-4096-control"),
+        ("vllm-mlx", "qwen3.6-27b-mlx-4bit", "vllm-qwen27-overnight-200k-4096-frontier"),
+        ("vllm-mlx", "qwen3.6-35b-a3b-mlx-4bit", "vllm-qwen35-overnight-200k-4096-frontier"),
+    ]
+    assert all(run.request_timeout_seconds == 3000 for run in runs)
+    assert all(run.task_timeout_seconds == 2400 for run in runs)
+    assert all(
+        run.fail_fast_probes == ("multi_turn", "tool_required", "json_object", "context_recall_32k")
+        for run in runs
+    )
+    assert all(
+        run.fail_fast_tasks
+        == ("read_code_value", "state_tracking_log", "bash_sum_required", "edit_code_constant", "fix_test_minimal")
+        for run in runs
+    )
+    assert all("state_tracking_log" in run.tasks for run in runs)
+    assert all("repo_config_repair" in run.tasks for run in runs)
+    assert all("deep_config_repair_96k" in run.tasks for run in runs)
+    assert all(run.bonus_tasks == ("snake_game",) for run in runs)
+    assert all(run.bonus_min_score == 0.9 for run in runs)
+    assert runs[0].context_window == 135168
+    assert runs[1].context_window == 135168
+    assert runs[2].context_window == 200000
+    assert runs[3].context_window == 200000
+    assert runs[0].post_task_probes == ("context_recall_135k",)
+    assert runs[2].post_task_probes == ("context_recall_200k",)
+    assert all(run.command[run.command.index("--stream-interval") + 1] == "1" for run in runs)
+    assert all(run.omp_overrides["thinking"] == "low" for run in runs)
+
+
+def test_expand_vllm_mlx_qwen_prefill_shape_gate_compares_full_and_minimal_omp_surface():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "vllm-mlx-qwen-prefill-shape-gate")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert experiments.run_modes["vllm-mlx-qwen-prefill-shape-gate"].run_order == "profile"
+    assert names == [
+        ("vllm-mlx", "qwen3.6-27b-mlx-4bit", "vllm-qwen27-overnight-135k-4096-control"),
+        ("vllm-mlx", "qwen3.6-27b-mlx-4bit", "vllm-qwen27-prefill-shape-135k-minimal-surface"),
+        ("vllm-mlx", "qwen3.6-35b-a3b-mlx-4bit", "vllm-qwen35-overnight-135k-4096-control"),
+        ("vllm-mlx", "qwen3.6-35b-a3b-mlx-4bit", "vllm-qwen35-overnight-135k-4096-minimal-surface"),
+    ]
+    assert all(run.context_window == 135168 for run in runs)
+    assert all(run.request_timeout_seconds == 3000 for run in runs)
+    assert all(run.task_timeout_seconds == 2400 for run in runs)
+    assert all(
+        run.fail_fast_probes == ("multi_turn", "tool_required", "json_object", "context_recall_32k")
+        for run in runs
+    )
+    assert all(run.fail_fast_tasks == ("read_code_value", "state_tracking_log", "agentic_sequence") for run in runs)
+    assert all(
+        run.tasks
+        == (
+            "read_code_value",
+            "state_tracking_log",
+            "bash_sum_required",
+            "edit_code_constant",
+            "fix_test_minimal",
+            "agentic_sequence",
+        )
+        for run in runs
+    )
+    assert runs[1].omp_overrides["disable_skills"] is True
+    assert runs[1].omp_overrides["tools"] == ("read", "bash", "edit", "grep", "find")
+    assert runs[3].omp_overrides["disable_skills"] is True
+    assert runs[0].post_task_probes == ("context_recall_135k",)
+    assert runs[1].post_task_probes == ("context_recall_135k",)
+
+
+def test_expand_vllm_mlx_qwen35_minimal_confirm_gate_promotes_minimal_surface():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "vllm-mlx-qwen35-minimal-confirm-gate")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert experiments.run_modes["vllm-mlx-qwen35-minimal-confirm-gate"].run_order == "profile"
+    assert names == [
+        ("vllm-mlx", "qwen3.6-35b-a3b-mlx-4bit", "vllm-qwen35-overnight-135k-4096-control"),
+        (
+            "vllm-mlx",
+            "qwen3.6-35b-a3b-mlx-4bit",
+            "vllm-qwen35-overnight-135k-4096-minimal-surface",
+        ),
+        (
+            "vllm-mlx",
+            "qwen3.6-35b-a3b-mlx-4bit",
+            "vllm-qwen35-minimal-confirm-200k",
+        ),
+    ]
+    assert all(run.request_timeout_seconds == 3000 for run in runs)
+    assert all(run.task_timeout_seconds == 2400 for run in runs)
+    assert all(
+        run.fail_fast_probes == ("multi_turn", "tool_required", "json_object", "context_recall_32k")
+        for run in runs
+    )
+    assert all(
+        run.fail_fast_tasks == ("read_code_value", "state_tracking_log", "bash_sum_required", "agentic_sequence")
+        for run in runs
+    )
+    assert all(
+        run.tasks
+        == (
+            "read_code_value",
+            "state_tracking_log",
+            "bash_sum_required",
+            "edit_code_constant",
+            "fix_test_minimal",
+            "agentic_sequence",
+            "repo_config_repair",
+        )
+        for run in runs
+    )
+    assert runs[0].context_window == 135168
+    assert runs[1].context_window == 135168
+    assert runs[2].context_window == 200000
+    assert runs[1].omp_overrides["disable_skills"] is True
+    assert runs[2].omp_overrides["disable_skills"] is True
+    assert runs[2].post_task_probes == ("context_recall_200k",)
+    assert runs[2].omp_overrides["provider_name"] == "bench-vllm-mlx-qwen35-minimal-confirm-200k"
+    assert runs[2].command[runs[2].command.index("--max-kv-size") + 1] == "200000"
+    assert runs[2].command[runs[2].command.index("--timeout") + 1] == "2400"
+
+
+def test_expand_gpt_oss_120b_smoke_uses_harmony_parser_and_32k_canaries():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "gpt-oss-120b-smoke")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert experiments.run_modes["gpt-oss-120b-smoke"].run_order == "profile"
+    assert names == [
+        ("vllm-mlx", "gpt-oss-120b-mlx-4bit", "vllm-gpt-oss-120b-32k-control"),
+        ("vllm-mlx", "gpt-oss-120b-mlx-4bit", "vllm-gpt-oss-120b-32k-minimal-surface"),
+        ("rapid-mlx", "gpt-oss-120b-mlx-4bit", "rapid-gpt-oss-120b-32k-turbo-paged"),
+    ]
+    assert all(run.context_window == 32768 for run in runs)
+    assert all(run.request_timeout_seconds == 3600 for run in runs)
+    assert all(run.task_timeout_seconds == 2400 for run in runs)
+    assert all(run.fail_fast_probes == ("tool_required", "json_object", "context_recall_32k") for run in runs)
+    assert all(run.fail_fast_tasks == ("read_code_value", "state_tracking_log", "edit_code_constant") for run in runs)
+    assert all(
+        run.tasks
+        == (
+            "read_code_value",
+            "state_tracking_log",
+            "bash_sum_required",
+            "edit_code_constant",
+            "fix_test_minimal",
+            "agentic_sequence",
+        )
+        for run in runs
+    )
+    assert all(run.post_task_probes == ("tool_required", "json_object", "context_recall_32k") for run in runs)
+    assert runs[0].command[runs[0].command.index("--tool-call-parser") + 1] == "gpt-oss"
+    assert runs[0].command[runs[0].command.index("--reasoning-parser") + 1] == "gpt_oss"
+    assert runs[0].command[runs[0].command.index("--max-kv-size") + 1] == "32768"
+    assert runs[1].omp_overrides["disable_skills"] is True
+    assert runs[2].command[runs[2].command.index("--tool-call-parser") + 1] == "gpt-oss"
+    assert runs[2].command[runs[2].command.index("--reasoning-parser") + 1] == "gpt_oss"
+    assert "hermes" not in runs[2].command
+    assert "--no-thinking" not in runs[2].command
+    assert "--kv-cache-turboquant" in runs[2].command
+
+
+def test_expand_gpt_oss_120b_parser_compat_sweeps_tool_parser_variants_without_failfast():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "gpt-oss-120b-parser-compat")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert experiments.run_modes["gpt-oss-120b-parser-compat"].run_order == "profile"
+    assert names == [
+        ("vllm-mlx", "gpt-oss-120b-mlx-4bit", "vllm-gpt-oss-120b-32k-control"),
+        ("vllm-mlx", "gpt-oss-120b-mlx-4bit", "vllm-gpt-oss-120b-32k-no-reasoning"),
+        ("vllm-mlx", "gpt-oss-120b-mlx-4bit", "vllm-gpt-oss-120b-32k-harmony"),
+        ("vllm-mlx", "gpt-oss-120b-mlx-4bit", "vllm-gpt-oss-120b-32k-auto-parser"),
+        ("rapid-mlx", "gpt-oss-120b-mlx-4bit", "rapid-gpt-oss-120b-32k-turbo-paged"),
+        ("rapid-mlx", "gpt-oss-120b-mlx-4bit", "rapid-gpt-oss-120b-32k-harmony-turbo-paged"),
+        ("rapid-mlx", "gpt-oss-120b-mlx-4bit", "rapid-gpt-oss-120b-32k-auto-parser-turbo-paged"),
+    ]
+    assert all(run.context_window == 32768 for run in runs)
+    assert all(run.request_timeout_seconds == 3600 for run in runs)
+    assert all(run.task_timeout_seconds == 600 for run in runs)
+    assert all(run.fail_fast_probes == () for run in runs)
+    assert all(run.tasks == () for run in runs)
+    assert all(
+        run.probes
+        == (
+            "chat_short",
+            "multi_turn",
+            "tool_shape",
+            "tool_required",
+            "tool_required_stream",
+            "json_object",
+            "context_recall_32k",
+        )
+        for run in runs
+    )
+    by_profile = {run.profile.name: run.command for run in runs}
+    assert by_profile["vllm-gpt-oss-120b-32k-control"][
+        by_profile["vllm-gpt-oss-120b-32k-control"].index("--tool-call-parser") + 1
+    ] == "gpt-oss"
+    assert "--reasoning-parser" not in by_profile["vllm-gpt-oss-120b-32k-no-reasoning"]
+    assert by_profile["vllm-gpt-oss-120b-32k-harmony"][
+        by_profile["vllm-gpt-oss-120b-32k-harmony"].index("--tool-call-parser") + 1
+    ] == "harmony"
+    assert by_profile["vllm-gpt-oss-120b-32k-auto-parser"][
+        by_profile["vllm-gpt-oss-120b-32k-auto-parser"].index("--tool-call-parser") + 1
+    ] == "auto"
+    assert by_profile["rapid-gpt-oss-120b-32k-harmony-turbo-paged"][
+        by_profile["rapid-gpt-oss-120b-32k-harmony-turbo-paged"].index("--tool-call-parser") + 1
+    ] == "harmony"
+    assert by_profile["rapid-gpt-oss-120b-32k-auto-parser-turbo-paged"][
+        by_profile["rapid-gpt-oss-120b-32k-auto-parser-turbo-paged"].index("--tool-call-parser") + 1
+    ] == "auto"
+    assert all("hermes" not in command for command in by_profile.values())
 
 
 def test_expand_mlx_overnight_breadth_covers_vllm_swiftlm_omlx_and_bonus_tasks():
@@ -2046,6 +2454,157 @@ def test_expand_gemma4_mtp_assistant_gate_targets_bf16_and_supported_hooks():
     )
 
 
+def test_expand_mlx_granite_smoke_targets_all_mlx_engines_with_hermes_parser_and_no_reasoning():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "mlx-granite-smoke")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert names == [
+        ("vllm-mlx", "granite-4.1-30b-mxfp4", "vllm-granite-prefill-4096-ctx-32k"),
+        ("rapid-mlx", "granite-4.1-30b-mxfp4", "rapid-granite-kv4-ctx-32k"),
+        ("omlx", "granite-4.1-30b-mxfp4", "omlx-granite-ssd-cache-ctx-32k"),
+        ("swiftlm", "granite-4.1-30b-mxfp4", "swiftlm-granite-ctx-32k"),
+    ]
+    assert all(run.context_window == 32768 for run in runs)
+    assert all(run.request_timeout_seconds == 1200 for run in runs)
+    assert all(run.task_timeout_seconds == 600 for run in runs)
+    assert all(run.tasks == ("read_code_value", "bash_filter_count", "edit_code_constant") for run in runs)
+    by_profile = {run.profile.name: run.command for run in runs}
+    assert by_profile["vllm-granite-prefill-4096-ctx-32k"][
+        by_profile["vllm-granite-prefill-4096-ctx-32k"].index("--tool-call-parser") + 1
+    ] == "hermes"
+    assert by_profile["rapid-granite-kv4-ctx-32k"][
+        by_profile["rapid-granite-kv4-ctx-32k"].index("--tool-call-parser") + 1
+    ] == "hermes"
+    assert "--reasoning-parser" not in by_profile["vllm-granite-prefill-4096-ctx-32k"]
+    assert "--reasoning-parser" not in by_profile["rapid-granite-kv4-ctx-32k"]
+    assert "--no-thinking" in by_profile["rapid-granite-kv4-ctx-32k"]
+    assert all(run.omp_overrides["thinking"] is None for run in runs)
+    assert "--kv-cache-quantization" in by_profile["rapid-granite-kv4-ctx-32k"]
+    assert by_profile["swiftlm-granite-ctx-32k"][
+        by_profile["swiftlm-granite-ctx-32k"].index("--ctx-size") + 1
+    ] == "32768"
+    assert by_profile["omlx-granite-ssd-cache-ctx-32k"][
+        by_profile["omlx-granite-ssd-cache-ctx-32k"].index("--base-path") + 1
+    ] == ".cache/engines/omlx-granite-ssd-cache-ctx-32k"
+
+
+def test_expand_deepseek_v4_flash_smoke_targets_release_parser_variants():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "mlx-deepseek-v4-flash-smoke")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert experiments.run_modes["mlx-deepseek-v4-flash-smoke"].run_order == "profile"
+    assert names == [
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-kv4-ctx-32k"),
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-hermes-kv4-ctx-32k"),
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-hermes-thinking-kv4-ctx-32k"),
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-qwen-kv4-ctx-32k"),
+    ]
+    assert all(run.context_window == 32768 for run in runs)
+    assert all(run.request_timeout_seconds == 900 for run in runs)
+    assert all(run.task_timeout_seconds == 420 for run in runs)
+    assert all(run.fail_fast_probes == ("chat_short", "tool_no_choice") for run in runs)
+    assert all(run.fail_fast_tasks == ("read_code_value",) for run in runs)
+    assert all(
+        run.probes
+        == (
+            "chat_short",
+            "chat_stream",
+            "tool_shape",
+            "tool_no_choice",
+            "tool_required",
+            "tool_required_stream",
+            "json_object",
+        )
+        for run in runs
+    )
+    assert all(run.post_task_probes == ("tool_no_choice", "tool_required", "tool_required_stream", "json_object") for run in runs)
+    assert all(run.tasks == ("read_code_value",) for run in runs)
+    assert all(run.omp_overrides["provider_max_tokens"] == 1024 for run in runs)
+    assert all(run.omp_overrides["thinking"] == "high" for run in runs)
+    assert all(run.omp_overrides["compat"]["supportsToolChoice"] is False for run in runs)
+    assert all(run.omp_overrides["compat"]["requiresReasoningContentForToolCalls"] is True for run in runs)
+    assert all(run.omp_overrides["compat"]["requiresAssistantContentForToolCalls"] is True for run in runs)
+    assert all(run.omp_overrides["compat"]["reasoningEffortMap"]["xhigh"] == "max" for run in runs)
+
+    by_profile = {run.profile.name: run for run in runs}
+    deepseek = by_profile["rapid-deepseek-v4-flash-kv4-ctx-32k"]
+    hermes = by_profile["rapid-deepseek-v4-flash-hermes-kv4-ctx-32k"]
+    hermes_thinking = by_profile["rapid-deepseek-v4-flash-hermes-thinking-kv4-ctx-32k"]
+    qwen = by_profile["rapid-deepseek-v4-flash-qwen-kv4-ctx-32k"]
+
+    assert deepseek.command[deepseek.command.index("--tool-call-parser") + 1] == "deepseek"
+    assert hermes.command[hermes.command.index("--tool-call-parser") + 1] == "hermes"
+    assert hermes_thinking.command[hermes_thinking.command.index("--tool-call-parser") + 1] == "hermes"
+    assert qwen.command[qwen.command.index("--tool-call-parser") + 1] == "qwen"
+    assert all("--reasoning-parser" not in run.command for run in runs)
+    assert "--no-thinking" in deepseek.command
+    assert "--no-thinking" in hermes.command
+    assert "--no-thinking" not in hermes_thinking.command
+    assert "--no-thinking" in qwen.command
+    assert "--kv-cache-quantization" in deepseek.command
+    assert "--kv-cache-quantization" in hermes.command
+    assert "--kv-cache-quantization" in hermes_thinking.command
+    assert "--kv-cache-quantization" in qwen.command
+    assert deepseek.omp_overrides["provider_name"] == "bench-rapid-mlx-deepseek-v4-flash"
+    assert hermes.omp_overrides["provider_name"] == "bench-rapid-mlx-deepseek-v4-flash-hermes"
+    assert hermes_thinking.omp_overrides["provider_name"] == "bench-rapid-mlx-deepseek-v4-flash-hermes-thinking"
+    assert qwen.omp_overrides["provider_name"] == "bench-rapid-mlx-deepseek-v4-flash-qwen"
+
+
+def test_expand_deepseek_v4_flash_repair_smoke_targets_rapid_release_variants():
+    benchmark = load_benchmark_config(Path("configs/engines.yml"))
+    experiments = load_experiment_config(Path("configs/experiments.yml"))
+
+    runs = experiments.expand_runs(benchmark, "mlx-deepseek-v4-flash-repair-smoke")
+    names = [(run.engine.name, run.model.name, run.profile.name) for run in runs]
+
+    assert experiments.run_modes["mlx-deepseek-v4-flash-repair-smoke"].run_order == "profile"
+    assert names == [
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-kv4-ctx-32k"),
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-auto-kv4-ctx-32k"),
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-thinking-kv4-ctx-32k"),
+        ("rapid-mlx", "deepseek-v4-flash-mxfp4", "rapid-deepseek-v4-flash-no-kvquant-ctx-32k"),
+    ]
+    assert all(run.context_window == 32768 for run in runs)
+    assert all(run.request_timeout_seconds == 900 for run in runs)
+    assert all(run.task_timeout_seconds == 300 for run in runs)
+    assert all(run.fail_fast_probes == ("chat_short",) for run in runs)
+    assert all(run.tasks == () for run in runs)
+    assert all(
+        run.probes
+        == (
+            "chat_short",
+            "chat_stream",
+            "deepseek_dsml_tool_required",
+            "deepseek_dsml_thinking_tool_required",
+            "deepseek_legacy_tool_required",
+            "tool_shape",
+            "tool_no_choice",
+            "tool_required",
+            "tool_required_system",
+            "tool_required_weather",
+            "tool_required_stream",
+            "json_object",
+        )
+        for run in runs
+    )
+
+    by_profile = {run.profile.name: run for run in runs}
+    rapid_auto = by_profile["rapid-deepseek-v4-flash-auto-kv4-ctx-32k"]
+    rapid_thinking = by_profile["rapid-deepseek-v4-flash-thinking-kv4-ctx-32k"]
+    rapid_no_kv = by_profile["rapid-deepseek-v4-flash-no-kvquant-ctx-32k"]
+
+    assert rapid_auto.command[rapid_auto.command.index("--tool-call-parser") + 1] == "auto"
+    assert "--no-thinking" not in rapid_thinking.command
+    assert "--kv-cache-quantization" not in rapid_no_kv.command
+
+
 def test_expand_swiftlm_overnight_uses_large_mlx_models():
     benchmark = load_benchmark_config(Path("configs/engines.yml"))
     experiments = load_experiment_config(Path("configs/experiments.yml"))
@@ -2185,6 +2744,8 @@ def test_rapid_profile_expansion_applies_expected_command_overrides():
 
     risk_by_profile = {run.profile.name: run.command for run in experiments.expand_runs(benchmark, "rapid-risk")}
     assert risk_by_profile["stream-interval-8"][risk_by_profile["stream-interval-8"].index("--stream-interval") + 1] == "8"
+    assert risk_by_profile["pflash-auto"][risk_by_profile["pflash-auto"].index("--pflash") + 1] == "auto"
+    assert risk_by_profile["pflash-auto"][risk_by_profile["pflash-auto"].index("--pflash-threshold") + 1] == "8192"
     assert "--pin-system-prompt" in risk_by_profile["pin-system-prompt"]
     assert "--kv-cache-quantization" in risk_by_profile["kv-cache-8bit"]
     assert risk_by_profile["kv-cache-8bit"][risk_by_profile["kv-cache-8bit"].index("--kv-cache-quantization-bits") + 1] == "8"
@@ -2416,6 +2977,37 @@ def test_score_profile_result_counts_required_tool_probe_as_tool_behavior():
                         "response_shape": "valid_tool_calls",
                     }
                 }
+            ],
+            "omp_results": [],
+            "cleanup": [{"name": "engine", "returncode": 0}],
+        },
+        {"reliability": 0.25, "tool_behavior": 0.25, "speed": 0.25, "resource_behavior": 0.25},
+    )
+
+    assert score["buckets"]["tool_behavior"] == 1.0
+
+
+def test_score_profile_result_counts_long_and_streaming_required_tool_probes():
+    score = score_profile_result(
+        {
+            "ok": True,
+            "health": {"ok": True},
+            "proxy_health": {"ok": True},
+            "api_results": [
+                {
+                    "probe": {
+                        "name": "tool_required_135k",
+                        "ok": True,
+                        "response_shape": "valid_tool_calls",
+                    }
+                },
+                {
+                    "probe": {
+                        "name": "tool_required_stream",
+                        "ok": True,
+                        "response_shape": "valid_stream_tool_calls",
+                    }
+                },
             ],
             "omp_results": [],
             "cleanup": [{"name": "engine", "returncode": 0}],

@@ -7,8 +7,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from benchmarks.config import DEFAULT_REPORT_ROOT
+from benchmarks.utils import first_record, last_record, read_jsonl
 
-DEFAULT_REPORT_ROOT = Path("reports/benchmarks")
+
 DEFAULT_DB_PATH = DEFAULT_REPORT_ROOT / "benchmarks.sqlite"
 
 
@@ -16,13 +18,13 @@ def ingest_run(db_path: Path, run_root: Path) -> dict[str, Any]:
     analytics_path = run_root / "analytics.jsonl"
     if not analytics_path.is_file():
         raise FileNotFoundError(f"No analytics.jsonl found under {run_root}")
-    records = _read_jsonl(analytics_path)
+    records = read_jsonl(analytics_path)
     if not records:
         raise ValueError(f"No analytics records found in {analytics_path}")
 
     run_id = str(records[0].get("run_id") or run_root.name)
-    started = _first_record(records, "run_started")
-    completed = _last_record(records, "run_completed")
+    started = first_record(records, "run_started")
+    completed = last_record(records, "run_completed")
     mode = str((started or completed or {}).get("mode") or "")
     status = "completed" if completed else "in_progress"
     ok = _bool_or_none((completed or {}).get("ok")) if completed else None
@@ -129,31 +131,6 @@ def _init_db(db: sqlite3.Connection) -> None:
     )
     db.execute("create index if not exists idx_records_run_type on records(run_id, record_type)")
     db.execute("create index if not exists idx_records_profile on records(engine, model, profile)")
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        value = json.loads(line)
-        if isinstance(value, dict):
-            records.append(value)
-    return records
-
-
-def _first_record(records: list[dict[str, Any]], record_type: str) -> dict[str, Any] | None:
-    for record in records:
-        if record.get("record_type") == record_type:
-            return record
-    return None
-
-
-def _last_record(records: list[dict[str, Any]], record_type: str) -> dict[str, Any] | None:
-    for record in reversed(records):
-        if record.get("record_type") == record_type:
-            return record
-    return None
 
 
 def _latest_run_root(report_root: Path) -> Path:

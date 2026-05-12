@@ -1,6 +1,8 @@
 from pathlib import Path
 from dataclasses import fields
 
+import pytest
+
 from benchmarks.config import ModelConfig, load_benchmark_config
 
 
@@ -21,10 +23,21 @@ def test_loads_engine_and_model_matrix():
         "gemma-4-31b-it-q4-k-m",
         "gemma-4-31b-it-bf16",
     ]
-    assert [model.name for model in config.experiment_models] == []
+    assert [model.name for model in config.experiment_models] == [
+        "gpt-oss-120b-mlx-4bit",
+        "granite-4.1-30b-mxfp4",
+        "deepseek-v4-flash-mxfp4",
+        "kir-ai-deterministic",
+        "kir-ai-qwen36-27b-mlx",
+    ]
     assert config.request_defaults.max_tokens == 256
     assert config.report_root == Path("reports/benchmarks")
-    assert [engine.name for engine in config.experiment_engines] == ["swiftlm", "omlx", "llama.cpp"]
+    assert [engine.name for engine in config.experiment_engines] == [
+        "swiftlm",
+        "omlx",
+        "llama.cpp",
+        "kir-ai-origin-main",
+    ]
     assert [field.name for field in fields(ModelConfig)] == [
         "name",
         "mlx_ref",
@@ -64,6 +77,12 @@ def test_experiment_engine_pairs_include_swiftlm_without_changing_baseline_pairs
     ) in experiment_pairs
     assert ("swiftlm", "gemma-4-31b-it-q4-k-m", "mlx-community/gemma-4-31b-it-4bit") in experiment_pairs
     assert ("swiftlm", "gemma-4-31b-it-bf16", "mlx-community/gemma-4-31B-it-bf16") in experiment_pairs
+    assert ("vllm-mlx", "gpt-oss-120b-mlx-4bit", "mlx-community/gpt-oss-120b-4bit") in experiment_pairs
+    assert ("rapid-mlx", "gpt-oss-120b-mlx-4bit", "mlx-community/gpt-oss-120b-4bit") in experiment_pairs
+    assert ("vllm-mlx", "granite-4.1-30b-mxfp4", "mlx-community/granite-4.1-30b-mxfp4") in experiment_pairs
+    assert ("swiftlm", "granite-4.1-30b-mxfp4", "mlx-community/granite-4.1-30b-mxfp4") in experiment_pairs
+    assert ("vllm-mlx", "deepseek-v4-flash-mxfp4", "mlx-community/DeepSeek-V4-Flash-mxfp4") in experiment_pairs
+    assert ("rapid-mlx", "deepseek-v4-flash-mxfp4", "mlx-community/DeepSeek-V4-Flash-mxfp4") in experiment_pairs
     assert ("omlx", "qwen3.5-4b", "mlx-community/Qwen3.5-4B-MLX-4bit") in experiment_pairs
     assert ("omlx", "qwen3.6-35b-a3b-mlx-4bit", "mlx-community/Qwen3.6-35B-A3B-4bit") in experiment_pairs
     assert (
@@ -71,15 +90,23 @@ def test_experiment_engine_pairs_include_swiftlm_without_changing_baseline_pairs
         "qwen3.6-35b-a3b-mlx-4bit",
         "unsloth/Qwen3.6-35B-A3B-GGUF",
     ) in experiment_pairs
+    assert (
+        "llama.cpp",
+        "gpt-oss-120b-mlx-4bit",
+        "ggml-org/gpt-oss-120b-GGUF",
+    ) in experiment_pairs
+    assert ("kir-ai-origin-main", "kir-ai-deterministic", "local-qwen36") in experiment_pairs
+    assert ("kir-ai-origin-main", "kir-ai-qwen36-27b-mlx", "local-qwen36-27b") in experiment_pairs
     assert not any("Brooooooklyn" in model_ref for _, _, model_ref in experiment_pairs)
     assert sorted({engine for engine, _, _ in experiment_pairs}) == [
+        "kir-ai-origin-main",
         "llama.cpp",
         "omlx",
         "rapid-mlx",
         "swiftlm",
         "vllm-mlx",
     ]
-    assert len(experiment_pairs) == 25
+    assert len(experiment_pairs) == 40
 
 
 def test_large_model_refs_match_requested_mlx_artifacts():
@@ -92,6 +119,25 @@ def test_large_model_refs_match_requested_mlx_artifacts():
     assert by_name["qwen3.6-35b-a3b-mlx-4bit"].gguf_file == "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
     assert by_name["gemma-4-31b-it-q4-k-m"].mlx_ref == "mlx-community/gemma-4-31b-it-4bit"
     assert by_name["gemma-4-31b-it-bf16"].mlx_ref == "mlx-community/gemma-4-31B-it-bf16"
+
+    experiment_by_name = {model.name: model for model in config.experiment_models}
+    gpt_oss = experiment_by_name["gpt-oss-120b-mlx-4bit"]
+    assert gpt_oss.mlx_ref == "mlx-community/gpt-oss-120b-4bit"
+    assert gpt_oss.gguf_ref == "ggml-org/gpt-oss-120b-GGUF"
+    assert gpt_oss.gguf_file == "gpt-oss-120b-mxfp4-00001-of-00003.gguf"
+    assert gpt_oss.context_window == 131072
+    granite_mxfp4 = experiment_by_name["granite-4.1-30b-mxfp4"]
+    assert granite_mxfp4.mlx_ref == "mlx-community/granite-4.1-30b-mxfp4"
+    assert granite_mxfp4.context_window == 131072
+    deepseek_v4 = experiment_by_name["deepseek-v4-flash-mxfp4"]
+    assert deepseek_v4.mlx_ref == "mlx-community/DeepSeek-V4-Flash-mxfp4"
+    assert deepseek_v4.context_window == 131072
+    kir_ai = experiment_by_name["kir-ai-deterministic"]
+    assert kir_ai.hf_ref == "local-qwen36"
+    assert kir_ai.context_window == 8192
+    kir_ai_mlx = experiment_by_name["kir-ai-qwen36-27b-mlx"]
+    assert kir_ai_mlx.hf_ref == "local-qwen36-27b"
+    assert kir_ai_mlx.context_window == 32768
 
 
 def test_active_config_files_do_not_reference_brooooooklyn_artifacts():
@@ -177,3 +223,96 @@ def test_baseline_engines_use_engine_specific_proxy_normalization():
     assert by_name["vllm-mlx"].normalize_system_messages is False
     assert by_name["rapid-mlx"].normalize_message_content is True
     assert by_name["rapid-mlx"].normalize_system_messages is True
+
+
+def test_kir_ai_origin_main_experiment_engine_runs_from_origin_main_export():
+    config = load_benchmark_config(Path("configs/engines.yml"))
+    engine = next(engine for engine in config.experiment_engines if engine.name == "kir-ai-origin-main")
+    model = next(model for model in config.experiment_models if model.name == "kir-ai-deterministic")
+    command = engine.command(host=config.host, model=model)
+
+    assert engine.kind == "hf"
+    assert engine.normalize_message_content is True
+    assert engine.normalize_system_messages is True
+    assert engine.served_model_name(model, profile="kir-ai-deterministic-smoke") == "local-qwen36"
+    assert command[:4] == [".venvs/bench/bin/python", "-m", "benchmarks.kir_ai_origin", "serve"]
+    assert "--source-repo" in command
+    assert "../kir-ai" in command
+    assert "--revision" in command
+    assert "origin/main" in command
+    assert "--workspace" in command
+    assert ".cache/kir-ai/origin-main" in command
+    assert "--addr" in command
+    assert "127.0.0.1:8021" in command
+    assert command[command.index("--model-id") + 1] == "local-qwen36"
+    assert "--deterministic-test-backend" not in command
+
+
+def test_port_collision_raises_value_error(tmp_path: Path):
+    config_yaml = tmp_path / "engines.yml"
+    config_yaml.write_text(
+        """
+report_root: reports/benchmarks
+host: "127.0.0.1"
+request_defaults:
+  temperature: 0.0
+  top_p: 1.0
+  max_tokens: 256
+  timeout_seconds: 120
+models:
+  - name: test-model
+    mlx_ref: test/model
+    context_window: 4096
+engines:
+  - name: engine-a
+    kind: mlx
+    port: 9001
+    proxy_port: 9101
+    executable: /bin/a
+    args: []
+  - name: engine-b
+    kind: mlx
+    port: 9001
+    proxy_port: 9102
+    executable: /bin/b
+    args: []
+"""
+    )
+
+    with pytest.raises(ValueError, match="Port collision"):
+        load_benchmark_config(config_yaml)
+
+
+def test_proxy_port_collision_raises_value_error(tmp_path: Path):
+    config_yaml = tmp_path / "engines.yml"
+    config_yaml.write_text(
+        """
+report_root: reports/benchmarks
+host: "127.0.0.1"
+request_defaults:
+  temperature: 0.0
+  top_p: 1.0
+  max_tokens: 256
+  timeout_seconds: 120
+models:
+  - name: test-model
+    mlx_ref: test/model
+    context_window: 4096
+engines:
+  - name: engine-a
+    kind: mlx
+    port: 9001
+    proxy_port: 9101
+    executable: /bin/a
+    args: []
+  - name: engine-b
+    kind: mlx
+    port: 9002
+    proxy_port: 9101
+    executable: /bin/b
+    args: []
+"""
+    )
+
+    with pytest.raises(ValueError, match="Port collision"):
+        load_benchmark_config(config_yaml)

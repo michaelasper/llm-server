@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Benchmark Dashboard</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --text: #1d2430;
+      --muted: #637083;
+      --border: #d7dce3;
+      --accent: #126c62;
+      --bad: #b42318;
+      --warn: #a15c00;
+      --ok: #067647;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      letter-spacing: 0;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+    }
+    h1 { margin: 0; font-size: 18px; font-weight: 650; }
+    h2 { margin: 0 0 10px; font-size: 14px; font-weight: 650; }
+    button, select {
+      min-height: 34px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      padding: 0 10px;
+      font: inherit;
+    }
+    button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fff;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(280px, 420px) minmax(0, 1fr);
+      gap: 16px;
+      padding: 16px;
+    }
+    section {
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      padding: 12px 14px;
+    }
+    .metric {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      background: #fbfcfd;
+    }
+    .metric span { display: block; color: var(--muted); font-size: 12px; }
+    .metric strong { display: block; margin-top: 4px; font-size: 20px; }
+    .split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    th, td {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    th {
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+      background: #fbfcfd;
+    }
+    tr[role="button"] { cursor: pointer; }
+    tr[role="button"]:hover { background: #eef6f4; }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 54px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 650;
+      background: #eef2f6;
+      color: var(--muted);
+    }
+    .status.ok { background: #dcfae6; color: var(--ok); }
+    .status.bad { background: #fee4e2; color: var(--bad); }
+    .status.warn { background: #fff1d6; color: var(--warn); }
+    .body-pad { padding: 12px 14px; }
+    .muted { color: var(--muted); }
+    .live-overview {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 8px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      background: #fbfcfd;
+    }
+    .live-stat {
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      background: #fff;
+    }
+    .live-stat span { display: block; color: var(--muted); font-size: 11px; }
+    .live-stat strong { display: block; margin-top: 2px; font-size: 16px; }
+    .progress-list {
+      display: grid;
+      gap: 10px;
+    }
+    .profile-progress {
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+      overflow: hidden;
+    }
+    .progress-top {
+      display: grid;
+      grid-template-columns: minmax(180px, 1.4fr) minmax(150px, 1fr) minmax(160px, 1fr) auto;
+      gap: 10px;
+      align-items: center;
+      padding: 10px;
+      border-bottom: 1px solid var(--border);
+      background: #fbfcfd;
+    }
+    .progress-title {
+      min-width: 0;
+      font-weight: 650;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .progress-subtitle {
+      min-width: 0;
+      color: var(--muted);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .progress-counts {
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 10px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 100%;
+      min-height: 26px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px 7px;
+      background: #f8fafc;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .chip b {
+      max-width: 210px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text);
+    }
+    .chip.ok { border-color: #b7e4c7; background: #ecfdf3; color: var(--ok); }
+    .chip.failed { border-color: #fecdca; background: #fff1f0; color: var(--bad); }
+    .chip.running { border-color: #8bd5cb; background: #e9f8f6; color: var(--accent); }
+    .chip.started, .chip.done_unflushed { border-color: #fedf89; background: #fffbeb; color: var(--warn); }
+    .chip.pending { color: #7a8796; }
+    .chip .meta { color: inherit; opacity: 0.82; }
+    .live-empty {
+      padding: 12px 14px;
+      color: var(--muted);
+    }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .mini {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #fff;
+    }
+    .mini h3 {
+      margin: 0;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .live-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .progress-top { grid-template-columns: 1fr; }
+      .detail-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Benchmark Dashboard</h1>
+    <div>
+      <button id="refreshDb">Refresh DB</button>
+      <button class="primary" id="reload">Reload</button>
+    </div>
+  </header>
+  <main>
+    <div class="split">
+      <section>
+        <div class="section-head"><h2>Runs</h2><span id="dbPath" class="muted mono"></span></div>
+        <div class="metrics" id="metrics"></div>
+        <table>
+          <thead><tr><th style="width: 42%">Run</th><th>Mode</th><th style="width: 82px">OK</th></tr></thead>
+          <tbody id="runs"></tbody>
+        </table>
+      </section>
+    </div>
+    <div class="split">
+      <section>
+        <div class="section-head">
+          <h2>Live Run Progress</h2>
+          <span id="liveMeta" class="muted mono"></span>
+        </div>
+        <div class="live-overview" id="liveOverview"></div>
+        <div class="body-pad">
+          <div id="liveProfiles" class="progress-list"></div>
+        </div>
+      </section>
+      <section>
+        <div class="section-head">
+          <h2 id="runTitle">Profiles</h2>
+          <span id="runMeta" class="muted"></span>
+        </div>
+        <table>
+          <thead><tr><th style="width: 26%">Profile</th><th>Engine</th><th>Score</th><th>Tools</th><th>Speed</th><th style="width: 70px">OK</th></tr></thead>
+          <tbody id="profiles"></tbody>
+        </table>
+      </section>
+      <section>
+        <div class="section-head"><h2 id="profileTitle">Profile Detail</h2><span id="profileMeta" class="muted"></span></div>
+        <div class="body-pad detail-grid">
+          <div class="mini">
+            <h3>Tasks</h3>
+            <table><thead><tr><th>Task</th><th>Tools</th><th>Time</th><th>OK</th></tr></thead><tbody id="tasks"></tbody></table>
+          </div>
+          <div class="mini">
+            <h3>API Probes</h3>
+            <table><thead><tr><th>Probe</th><th>Time</th><th>Tok/s</th><th>OK</th></tr></thead><tbody id="probes"></tbody></table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const state = { runId: null, profile: null };
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    const fmt = (value, digits = 3) => value === null || value === undefined ? "" : Number(value).toFixed(digits);
+    const status = (ok) => ok === true ? '<span class="status ok">OK</span>' : ok === false ? '<span class="status bad">Fail</span>' : '<span class="status warn">Live</span>';
+    const short = (value) => value ? String(value).replace(/^local-llm-experiment-/, "") : "";
+    async function getJson(path, options) {
+      const response = await fetch(path, options);
+      if (!response.ok) throw new Error(await response.text());
+      return response.json();
+    }
+    async function load() {
+      const [summary, runs, live] = await Promise.all([getJson('/api/summary'), getJson('/api/runs?limit=80'), getJson('/api/live')]);
+      renderLive(live);
+      document.getElementById('dbPath').textContent = summary.db_exists ? summary.db_path : 'missing db';
+      document.getElementById('metrics').innerHTML = [
+        ['Runs', summary.run_count],
+        ['Records', summary.record_count],
+        ['Completed', summary.completed_count],
+        ['OK Runs', summary.ok_count],
+      ].map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('');
+      document.getElementById('runs').innerHTML = runs.runs.map(run => `
+        <tr role="button" data-run="${run.run_id}">
+          <td class="mono" title="${run.run_id}">${short(run.run_id)}</td>
+          <td title="${run.mode || ''}">${run.mode || ''}</td>
+          <td>${status(run.ok)}</td>
+        </tr>`).join('');
+      document.querySelectorAll('#runs tr').forEach(row => row.addEventListener('click', () => selectRun(row.dataset.run)));
+      if (!state.runId && runs.runs.length) await selectRun(runs.runs[0].run_id);
+      else if (state.runId) await selectRun(state.runId);
+    }
+    async function refreshLive() {
+      renderLive(await getJson('/api/live'));
+    }
+    function renderLive(live) {
+      const meta = document.getElementById('liveMeta');
+      const overview = document.getElementById('liveOverview');
+      const profiles = document.getElementById('liveProfiles');
+      if (!live.available) {
+        meta.textContent = 'no raw run';
+        overview.innerHTML = '';
+        profiles.innerHTML = '<div class="live-empty">No live benchmark run found.</div>';
+        return;
+      }
+      meta.textContent = `${short(live.run_id)} · ${live.status || ''} · ${live.last_timestamp || ''}`;
+      overview.innerHTML = [
+        ['Expected', live.expected],
+        ['Started', live.started],
+        ['Running', live.running],
+        ['Completed', live.completed],
+        ['Pending', live.pending],
+        ['Failed', live.failed],
+      ].map(([label, value]) => `<div class="live-stat"><span>${label}</span><strong>${value ?? 0}</strong></div>`).join('');
+      profiles.innerHTML = (live.profiles || []).map(renderLiveProfile).join('') || '<div class="live-empty">No profiles have started yet.</div>';
+    }
+    function renderLiveProfile(profile) {
+      const score = profile.score && profile.score.score_total !== null && profile.score.score_total !== undefined ? ` · score ${fmt(profile.score.score_total)}` : '';
+      const resources = profile.peak_rss_mb ? ` · RSS ${fmt(profile.peak_rss_mb, 0)} MB` : '';
+      const retries = profile.retry_attempts ? ` · retry x${profile.retry_attempts}` : '';
+      const tasks = (profile.tasks || []).map(renderTaskChip).join('');
+      const probes = (profile.api_probes || []).map(renderProbeChip).join('');
+      const statusClass = profile.ok === true ? 'ok' : profile.ok === false ? 'bad' : 'warn';
+      return `
+        <div class="profile-progress">
+          <div class="progress-top">
+            <div>
+              <div class="progress-title mono" title="${escapeHtml(profile.profile)}">${escapeHtml(profile.profile)}</div>
+              <div class="progress-subtitle" title="${escapeHtml(profile.model)}">${escapeHtml(profile.engine)} · ${escapeHtml(profile.model)}${score}${resources}</div>
+            </div>
+            <div>
+              <div class="progress-title">${escapeHtml(profile.current_phase || profile.status || '')}</div>
+              <div class="progress-subtitle">${escapeHtml(profile.served_model || '')}</div>
+            </div>
+            <div class="progress-counts">
+              probes ${profile.probe_completed_count ?? 0}/${profile.probe_total_count ?? 0} ·
+              tasks ${profile.task_completed_count ?? 0}/${profile.task_total_count ?? 0} done ·
+              ${profile.task_started_count ?? 0} started${retries}
+            </div>
+            <div><span class="status ${statusClass}">${escapeHtml(profile.status || 'live')}</span></div>
+          </div>
+          <div class="chip-row" aria-label="tasks">${tasks || '<span class="muted">No tasks declared.</span>'}</div>
+          <div class="chip-row" aria-label="api probes">${probes || '<span class="muted">No probes declared.</span>'}</div>
+        </div>`;
+    }
+    function renderTaskChip(task) {
+      const statusName = task.status || (task.ok === true ? 'ok' : task.ok === false ? 'failed' : 'pending');
+      const elapsed = task.elapsed_seconds ? ` ${fmt(task.elapsed_seconds, 1)}s` : '';
+      const attempt = task.retry?.attempts_used ? ` #${task.retry.attempts_used}/${task.retry.attempts_requested || task.retry.attempts_used}` : task.attempt ? ` #${task.attempt}` : '';
+      const failures = task.retry?.failed_attempts ? ` ${task.retry.failed_attempts} failed` : '';
+      const tools = task.tool_execution_count !== null && task.tool_execution_count !== undefined ? ` ${task.tool_execution_count} tools` : '';
+      const attemptSummary = Array.isArray(task.attempts) ? task.attempts.map(item => `attempt ${item.attempt}: ${item.ok ? 'ok' : 'fail'}${item.elapsed_seconds ? ` ${fmt(item.elapsed_seconds, 1)}s` : ''}`).join(' | ') : '';
+      const title = [task.error, task.final_text_excerpt, attemptSummary, task.session_dir].filter(Boolean).join(' | ');
+      return `<span class="chip ${escapeHtml(statusName)}" title="${escapeHtml(title)}"><b>${escapeHtml(task.name || '')}</b><span class="meta">${escapeHtml(attempt + elapsed + failures + tools)}</span></span>`;
+    }
+    function renderProbeChip(probe) {
+      const statusName = probe.status || (probe.ok === true ? 'ok' : probe.ok === false ? 'failed' : 'pending');
+      const speed = probe.tokens_per_second ? ` ${fmt(probe.tokens_per_second, 1)} tok/s` : '';
+      const elapsed = probe.elapsed_seconds ? ` ${fmt(probe.elapsed_seconds, 1)}s` : '';
+      return `<span class="chip ${escapeHtml(statusName)}" title="${escapeHtml(probe.error || probe.response_shape || '')}"><b>${escapeHtml(probe.name || '')}</b><span class="meta">${escapeHtml(elapsed + speed)}</span></span>`;
+    }
+    async function selectRun(runId) {
+      state.runId = runId;
+      state.profile = null;
+      const run = await getJson(`/api/runs/${encodeURIComponent(runId)}`);
+      document.getElementById('runTitle').textContent = short(run.run_id);
+      document.getElementById('runMeta').textContent = `${run.mode || ''} · ${run.status || ''}`;
+      document.getElementById('profiles').innerHTML = run.profiles.map(profile => `
+        <tr role="button" data-profile="${encodeURIComponent(profile.profile)}">
+          <td class="mono" title="${profile.profile || ''}">${profile.profile || ''}</td>
+          <td>${profile.engine || ''}</td>
+          <td>${fmt(profile.score_total)}</td>
+          <td>${fmt(profile.tool_behavior)}</td>
+          <td>${fmt(profile.speed)}</td>
+          <td>${status(profile.ok)}</td>
+        </tr>`).join('');
+      document.querySelectorAll('#profiles tr').forEach(row => row.addEventListener('click', () => selectProfile(decodeURIComponent(row.dataset.profile))));
+      if (run.profiles.length) await selectProfile(run.profiles[0].profile);
+      else clearProfile();
+    }
+    async function selectProfile(profile) {
+      state.profile = profile;
+      const detail = await getJson(`/api/runs/${encodeURIComponent(state.runId)}/profiles/${encodeURIComponent(profile)}`);
+      document.getElementById('profileTitle').textContent = profile;
+      document.getElementById('profileMeta').textContent = `peak RSS ${fmt(detail.resources.peak_rss_mb, 1)} MB`;
+      document.getElementById('tasks').innerHTML = detail.tasks.map(task => `
+        <tr title="${task.final_text_excerpt || task.error || ''}">
+          <td>${task.name || ''}</td>
+          <td>${task.tool_execution_count ?? ''}</td>
+          <td>${fmt(task.elapsed_seconds, 1)}s</td>
+          <td>${status(task.ok)}</td>
+        </tr>`).join('');
+      document.getElementById('probes').innerHTML = detail.api_probes.map(probe => `
+        <tr title="${probe.error || ''}">
+          <td>${probe.name || ''}</td>
+          <td>${fmt(probe.elapsed_seconds, 1)}s</td>
+          <td>${fmt(probe.tokens_per_second, 2)}</td>
+          <td>${status(probe.ok)}</td>
+        </tr>`).join('');
+    }
+    function clearProfile() {
+      document.getElementById('profileTitle').textContent = 'Profile Detail';
+      document.getElementById('profileMeta').textContent = '';
+      document.getElementById('tasks').innerHTML = '';
+      document.getElementById('probes').innerHTML = '';
+    }
+    document.getElementById('reload').addEventListener('click', load);
+    document.getElementById('refreshDb').addEventListener('click', async () => {
+      await getJson('/api/refresh', { method: 'POST' });
+      await load();
+    });
+    load().catch(error => {
+      document.getElementById('runMeta').textContent = error.message;
+    });
+    setInterval(() => {
+      refreshLive().catch(error => {
+        document.getElementById('liveMeta').textContent = error.message;
+      });
+    }, 5000);
+  </script>
+</body>
+</html>

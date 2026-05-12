@@ -250,7 +250,7 @@ def run_streaming_chat_turn(
                     if ttft_seconds is None:
                         ttft_seconds = time.monotonic() - started
                     chunks.append(chunk)
-    except Exception as exc:
+    except (httpx.HTTPError, OSError) as exc:
         error = repr(exc)
     elapsed = time.monotonic() - started
     content = "".join(chunks)

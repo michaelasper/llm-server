@@ -1,0 +1,111 @@
+default_preset: qwen35-vllm-200k
+host: 127.0.0.1
+state_dir: reports/local-server
+trace_dir: reports/local-server/traces
+log_dir: reports/local-server/logs
+omp:
+  backup_root: backups/omp
+  diff_root: reports/local-server
+  set_default_model_role: true
+  default_thinking: low
+  prepend_provider_order: true
+  settings:
+    read.summarize.enabled: false
+    edit.mode: replace
+    astGrep.enabled: true
+    astEdit.enabled: true
+presets:
+  qwen35-vllm-200k:
+    description: Production default. vllm-mlx Qwen 35B A3B with 200K server context and conservative 135K OMP advertisement.
+    engine: vllm-mlx
+    model: qwen3.6-35b-a3b-mlx-4bit
+    profile: vllm-qwen35-frontier-200k-4096-control
+    served_model: local-qwen35-vllm-200k
+    provider_name: local-qwen35-vllm
+    port: 9011
+    proxy_port: 9111
+    cache_namespace: production-qwen35-vllm-200k
+    stream_heartbeat_seconds: 30
+    command_overrides:
+      upsert_args:
+        --default-chat-template-kwargs: '{"enable_thinking": false}'
+    omp:
+      context_window: 135168
+      max_tokens: 4096
+      thinking: low
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  qwen35-vllm-135k:
+    description: Faster vllm-mlx Qwen 35B A3B fallback using the benchmark-promoted 135K control.
+    engine: vllm-mlx
+    model: qwen3.6-35b-a3b-mlx-4bit
+    profile: vllm-qwen35-overnight-135k-4096-control
+    served_model: local-qwen35-vllm-135k
+    provider_name: local-qwen35-vllm
+    port: 9011
+    proxy_port: 9111
+    cache_namespace: production-qwen35-vllm-135k
+    stream_heartbeat_seconds: 30
+    command_overrides:
+      upsert_args:
+        --default-chat-template-kwargs: '{"enable_thinking": false}'
+    omp:
+      context_window: 135168
+      max_tokens: 4096
+      thinking: low
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  qwen35-rapid-32k:
+    description: Rapid-MLX fallback for short 32K OMP sessions. Avoid stream-interval-8 and PFlash for production.
+    engine: rapid-mlx
+    model: qwen3.6-35b-a3b-mlx-4bit
+    profile: rapid-0615-qwen35-turbo-paged-32k-control
+    served_model: local-qwen35-rapid-32k
+    provider_name: local-qwen35-rapid
+    port: 9012
+    proxy_port: 9112
+    cache_namespace: production-qwen35-rapid-32k
+    stream_heartbeat_seconds: 30
+    omp:
+      context_window: 32768
+      max_tokens: 4096
+      thinking: low
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+  qwen35-omlx-200k:
+    description: oMLX 200K SSD-cache contender. Useful when testing cache lifecycle improvements against the default.
+    engine: omlx
+    model: qwen3.6-35b-a3b-mlx-4bit
+    profile: omlx-qwen35-overnight-200k-ssd-cache
+    served_model: Qwen3.6-35B-A3B-4bit
+    provider_name: local-qwen35-omlx
+    port: 9016
+    proxy_port: 9116
+    cache_namespace: production-qwen35-omlx-200k
+    stream_heartbeat_seconds: 30
+    omp:
+      context_window: 135168
+      max_tokens: 4096
+      thinking: low
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find

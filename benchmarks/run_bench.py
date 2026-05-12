@@ -9,17 +9,28 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
-import uvicorn
-
+from benchmarks.bench_process import (
+    _cleanup_failures,
+    _command_for_cwd,
+    _engine_cwd,
+    _exited_process_failure,
+    _stop_processes,
+    serve_proxy,
+    start_proxy_process,
+)
 from benchmarks.cache_cleanup import clean_engine_caches, project_root_from_environment
 from benchmarks.config import BenchmarkConfig, EngineConfig, EngineModelPair, load_benchmark_config
 from benchmarks.omp_config import OmpProviderEntry, capture_omp_config, patch_omp_config, restore_omp_config
 from benchmarks.omp_runner import run_omp_task, run_omp_task_with_retries
 from benchmarks.omp_tasks import TASK_NAMES
 from benchmarks.openai_probe import (
-    run_context_recall_probe,
-    run_context_lifecycle_probe,
+    run_adversarial_chat_probe,
     run_chat_probe,
+    run_context_lifecycle_probe,
+    run_context_recall_probe,
+    run_context_recall_stream_probe,
+    run_deepseek_legacy_tool_probe,
+    run_deepseek_v4_dsml_tool_probe,
     run_json_object_probe,
     run_long_context_recall_probe,
     run_multi_turn_probe,
@@ -33,19 +44,12 @@ from benchmarks.processes import (
     start_process,
     wait_for_http,
 )
-from benchmarks.proxy import create_proxy_app
+from benchmarks.probe_dispatch import (
+    CONTEXT_RECALL_TOKEN_BUDGETS,
+    DIRECT_API_PROBE_NAMES,
+    run_direct_api_probes,
+)
 from benchmarks.report import write_summary
-
-
-CONTEXT_RECALL_TOKEN_BUDGETS = {
-    # Keep named context probes below the hard window. The whitespace estimator
-    # undercounts Qwen/oMLX tokenization by a few percent once wrapper text is included.
-    "context_recall_32k": 30_720,
-    "context_recall_135k": 126_976,
-    "context_recall_200k": 188_416,
-}
-
-DIRECT_API_PROBE_NAMES = ("chat_short", "chat_stream", "throughput_short", "tool_shape")
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,7 @@ class PairRunContext:
     fail_fast_tasks: tuple[str, ...] = ()
     request_timeout_seconds: int | None = None
     context_window: int | None = None
+    proxy_stream_heartbeat_seconds: float | None = None
     omp_provider_name: str | None = None
     omp_provider_context_window: int | None = None
     omp_provider_max_tokens: int | None = None
@@ -110,163 +115,6 @@ def engine_environment(base_env: Mapping[str, str], cache_namespace: str) -> dic
 def _safe_cache_namespace(value: str) -> str:
     safe = "".join(character if character.isalnum() or character in "._-" else "_" for character in value)
     return safe.strip("._-") or "engine"
-
-
-def run_direct_api_probes(
-    config: BenchmarkConfig,
-    pair: EngineModelPair,
-    base_url: str,
-    *,
-    served_model: str | None = None,
-    probe_names: tuple[str, ...] = DIRECT_API_PROBE_NAMES,
-    fail_fast_probe_names: tuple[str, ...] = (),
-    request_timeout_seconds: int | None = None,
-) -> list[dict[str, Any]]:
-    defaults = (
-        replace(config.request_defaults, timeout_seconds=request_timeout_seconds)
-        if request_timeout_seconds
-        else config.request_defaults
-    )
-    model_name = served_model or pair.served_model
-    probes = {
-        "chat_short": lambda: run_chat_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="chat_short",
-            prompt="Answer with exactly: local benchmark ready",
-        ).to_dict(),
-        "chat_stream": lambda: run_chat_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="chat_stream",
-            prompt="Count from one to ten.",
-            stream=True,
-        ).to_dict(),
-        "throughput_short": lambda: run_chat_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="throughput_short",
-            prompt="Write a concise paragraph about local inference benchmarking.",
-        ).to_dict(),
-        "tool_shape": lambda: run_tool_shape_probe(base_url=base_url, model=model_name, defaults=defaults).to_dict(),
-        "tool_required": lambda: run_tool_shape_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="tool_required",
-            required=True,
-        ).to_dict(),
-        "tool_required_stream": lambda: run_streaming_tool_shape_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-        ).to_dict(),
-        "tool_required_32k": lambda: run_tool_shape_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="tool_required_32k",
-            required=True,
-            context_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_32k"],
-            context_marker="tool-32k",
-        ).to_dict(),
-        "tool_required_135k": lambda: run_tool_shape_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="tool_required_135k",
-            required=True,
-            context_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_135k"],
-            context_marker="tool-135k",
-        ).to_dict(),
-        "tool_required_200k": lambda: run_tool_shape_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="tool_required_200k",
-            required=True,
-            context_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_200k"],
-            context_marker="tool-200k",
-        ).to_dict(),
-        "multi_turn": lambda: run_multi_turn_probe(base_url=base_url, model=model_name, defaults=defaults).to_dict(),
-        "json_object": lambda: run_json_object_probe(base_url=base_url, model=model_name, defaults=defaults).to_dict(),
-        "json_object_32k": lambda: run_json_object_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="json_object_32k",
-            context_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_32k"],
-            context_marker="json-32k",
-        ).to_dict(),
-        "json_object_135k": lambda: run_json_object_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="json_object_135k",
-            context_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_135k"],
-            context_marker="json-135k",
-        ).to_dict(),
-        "json_object_200k": lambda: run_json_object_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="json_object_200k",
-            context_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_200k"],
-            context_marker="json-200k",
-        ).to_dict(),
-        "long_context_recall": lambda: run_long_context_recall_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-        ).to_dict(),
-        "context_recall_32k": lambda: run_context_recall_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="context_recall_32k",
-            target_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_32k"],
-            head_marker="cedar-32k",
-            tail_marker="maple-32k",
-        ).to_dict(),
-        "context_recall_135k": lambda: run_context_recall_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="context_recall_135k",
-            target_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_135k"],
-            head_marker="cedar-135k",
-            tail_marker="maple-135k",
-        ).to_dict(),
-        "context_recall_200k": lambda: run_context_recall_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="context_recall_200k",
-            target_tokens=CONTEXT_RECALL_TOKEN_BUDGETS["context_recall_200k"],
-            head_marker="cedar-200k",
-            tail_marker="maple-200k",
-        ).to_dict(),
-        "context_lifecycle_200k": lambda: run_context_lifecycle_probe(
-            base_url=base_url,
-            model=model_name,
-            defaults=defaults,
-            name="context_lifecycle_200k",
-            target_tokens=170_000,
-            head_marker="lifecycle-cedar-200k",
-            tail_marker="lifecycle-maple-200k",
-        ).to_dict(),
-    }
-    results: list[dict[str, Any]] = []
-    fail_fast = set(fail_fast_probe_names)
-    for name in probe_names:
-        result = probes[name]()
-        results.append(result)
-        if name in fail_fast and not result.get("ok"):
-            break
-    return results
 
 
 def _omp_tools_for_task(
@@ -382,6 +230,8 @@ def run_pair(
             gate_failed = _failed_probe_names(api_results, context.fail_fast_probes)
             if gate_failed:
                 failures.append({"phase": "api_probe_gate", "failed_probes": gate_failed})
+            elif not context.task_names and not context.post_task_probe_names:
+                pass
             else:
                 try:
                     trace_path = run_root / "traces" / f"{pair_name}.jsonl"
@@ -394,6 +244,7 @@ def run_pair(
                         pair_name=pair_name,
                         normalize_message_content=engine.normalize_message_content,
                         normalize_system_messages=engine.normalize_system_messages,
+                        stream_heartbeat_seconds=context.proxy_stream_heartbeat_seconds,
                     )
                     processes.append(proxy)
                     proxy_health = wait_for_http(
@@ -559,63 +410,6 @@ def _api_probe_results(
     ]
 
 
-def start_proxy_process(
-    *,
-    host: str,
-    port: int,
-    target_base_url: str,
-    trace_path: Path,
-    run_root: Path,
-    pair_name: str,
-    normalize_message_content: bool = False,
-    normalize_system_messages: bool = False,
-) -> ManagedProcess:
-    command = [
-        sys.executable,
-        "-m",
-        "benchmarks.run_bench",
-        "_serve-proxy",
-        "--host",
-        host,
-        "--port",
-        str(port),
-        "--target-base-url",
-        target_base_url,
-        "--trace-path",
-        str(trace_path),
-    ]
-    if normalize_message_content:
-        command.append("--normalize-message-content")
-    if normalize_system_messages:
-        command.append("--normalize-system-messages")
-    return start_process(
-        name=f"proxy-{pair_name}",
-        command=command,
-        log_path=run_root / "logs" / f"proxy-{pair_name}.log",
-        cwd=Path.cwd(),
-        env=os.environ,
-    )
-
-
-def serve_proxy(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--host", required=True)
-    parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--target-base-url", required=True)
-    parser.add_argument("--trace-path", type=Path, required=True)
-    parser.add_argument("--normalize-message-content", action="store_true")
-    parser.add_argument("--normalize-system-messages", action="store_true")
-    args = parser.parse_args(argv)
-    app = create_proxy_app(
-        target_base_url=args.target_base_url,
-        trace_path=args.trace_path,
-        normalize_message_content=args.normalize_message_content,
-        normalize_system_messages=args.normalize_system_messages,
-    )
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "_serve-proxy":
@@ -720,62 +514,6 @@ def _omp_task_gate_failed(result: dict[str, Any], task_names: tuple[str, ...]) -
         return False
     parsed = result.get("parsed") if isinstance(result.get("parsed"), dict) else {}
     return not result.get("ok") or int(parsed.get("tool_execution_count", 0)) == 0
-
-
-def _stop_processes(processes: list[ManagedProcess]) -> list[dict[str, object]]:
-    cleanup = []
-    for process in reversed(processes):
-        try:
-            cleanup.append(process.stop())
-        except Exception as exc:
-            cleanup.append(
-                {
-                    "name": getattr(process, "name", "unknown"),
-                    "error": {"type": type(exc).__name__, "message": str(exc)},
-                }
-            )
-    cleanup.reverse()
-    return cleanup
-
-
-def _exited_process_failure(phase: str, process: ManagedProcess) -> dict[str, Any] | None:
-    returncode = process.process.poll()
-    if returncode is None:
-        return None
-    return {
-        "phase": phase,
-        "returncode": returncode,
-        "log_path": str(process.log_path),
-        "command": process.command,
-    }
-
-
-def _cleanup_failures(cleanup: list[dict[str, object]]) -> list[dict[str, Any]]:
-    failures = []
-    for entry in cleanup:
-        error = entry.get("error")
-        if isinstance(error, dict):
-            failures.append(
-                {
-                    "phase": "cleanup",
-                    "process": entry.get("name", "unknown"),
-                    "error": error,
-                }
-            )
-    return failures
-
-
-def _engine_cwd(engine: EngineConfig) -> Path:
-    return engine.cwd or Path.cwd()
-
-
-def _command_for_cwd(command: list[str], *, cwd: Path) -> list[str]:
-    if not command or cwd == Path.cwd():
-        return command
-    executable = Path(command[0])
-    if executable.is_absolute() or executable.parent == Path("."):
-        return command
-    return [str((Path.cwd() / executable).absolute()), *command[1:]]
 
 
 def _exception_failure(phase: str, exc: Exception) -> dict[str, Any]:

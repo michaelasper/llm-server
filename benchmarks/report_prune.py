@@ -6,8 +6,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-
-DEFAULT_REPORT_ROOT = Path("reports/benchmarks")
+from benchmarks.config import DEFAULT_REPORT_ROOT
 
 
 @dataclass(frozen=True)

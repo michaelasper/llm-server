@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -23,6 +25,7 @@ HOP_BY_HOP_HEADERS = {
     "upgrade",
 }
 SENSITIVE_HEADERS = {"authorization", "x-api-key"}
+STREAM_HEARTBEAT_ID = "chatcmpl-proxy-heartbeat"
 
 
 def redact_headers(headers: dict[str, str]) -> dict[str, str]:
@@ -69,8 +72,10 @@ def create_proxy_app(
     trace_path: Path,
     normalize_message_content: bool = False,
     normalize_system_messages: bool = False,
+    stream_heartbeat_seconds: float | None = None,
 ) -> FastAPI:
     app = FastAPI()
+    heartbeat_interval = _positive_float_or_none(stream_heartbeat_seconds)
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def proxy(path: str, request: Request) -> Response:
@@ -96,14 +101,23 @@ def create_proxy_app(
         }
         if _is_streaming_request(request_json, request_headers):
             client = httpx.AsyncClient(timeout=None)
-            stream_context = client.stream(**upstream_args)
-            upstream = await stream_context.__aenter__()
+            try:
+                stream_context = client.stream(**upstream_args)
+                upstream = await stream_context.__aenter__()
+            except BaseException:
+                await client.aclose()
+                raise
             chunks: list[bytes] = []
+            heartbeat_chunk = _openai_stream_heartbeat_chunk(request_json)
 
             async def stream_chunks():
                 try:
-                    async for chunk in upstream.aiter_bytes():
-                        chunks.append(chunk)
+                    async for chunk in _stream_upstream_chunks(
+                        upstream,
+                        chunks=chunks,
+                        heartbeat_interval=heartbeat_interval,
+                        heartbeat_chunk=heartbeat_chunk,
+                    ):
                         yield chunk
                 finally:
                     try:
@@ -150,6 +164,60 @@ def create_proxy_app(
         )
 
     return app
+
+
+async def _stream_upstream_chunks(
+    upstream: Any,
+    *,
+    chunks: list[bytes],
+    heartbeat_interval: float | None,
+    heartbeat_chunk: bytes,
+):
+    if heartbeat_interval is None:
+        async for chunk in upstream.aiter_bytes():
+            chunks.append(chunk)
+            yield chunk
+        return
+
+    upstream_iter = upstream.aiter_bytes().__aiter__()
+    pending = asyncio.create_task(upstream_iter.__anext__())
+    try:
+        while True:
+            try:
+                chunk = await asyncio.wait_for(asyncio.shield(pending), timeout=heartbeat_interval)
+            except asyncio.TimeoutError:
+                yield heartbeat_chunk
+                continue
+            except StopAsyncIteration:
+                break
+
+            chunks.append(chunk)
+            yield chunk
+            pending = asyncio.create_task(upstream_iter.__anext__())
+    finally:
+        if not pending.done():
+            pending.cancel()
+            with suppress(asyncio.CancelledError, StopAsyncIteration):
+                await pending
+
+
+def _positive_float_or_none(value: float | None) -> float | None:
+    if value is None:
+        return None
+    value = float(value)
+    return value if value > 0 else None
+
+
+def _openai_stream_heartbeat_chunk(request_json: dict[str, Any] | None) -> bytes:
+    model = request_json.get("model") if isinstance(request_json, dict) else ""
+    payload = {
+        "id": STREAM_HEARTBEAT_ID,
+        "object": "chat.completion.chunk",
+        "created": int(time.time()),
+        "model": model if isinstance(model, str) else "",
+        "choices": [{"index": 0, "delta": {}}],
+    }
+    return b"data: " + json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n\n"
 
 
 def normalize_openai_message_content(payload: dict[str, Any] | None) -> dict[str, Any] | None:

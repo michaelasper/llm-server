@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from benchmarks.utils import as_dict, as_list_of_dicts, string_list_strict
+
 
 def _ok(value: bool) -> str:
     return "PASS" if value else "FAIL"
@@ -13,9 +15,9 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
     run_id = _cell(summary.get("run_id", "unknown"))
     lines = [f"# Local LLM Benchmark {run_id}", ""]
 
-    api_results = _list(summary.get("api_results"))
-    omp_results = _list(summary.get("omp_results"))
-    profile_scores = _list(summary.get("profile_scores"))
+    api_results = as_list_of_dicts(summary.get("api_results"))
+    omp_results = as_list_of_dicts(summary.get("omp_results"))
+    profile_scores = as_list_of_dicts(summary.get("profile_scores"))
     lines += [
         "## Overview",
         "",
@@ -33,8 +35,8 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
             "|---:|---|---|---|---:|---:|---:|---:|---:|---|---|",
         ]
         for rank, item in enumerate(_ranked_profile_scores(profile_scores), start=1):
-            score = _dict(item.get("score"))
-            buckets = _dict(score.get("buckets"))
+            score = as_dict(item.get("score"))
+            buckets = as_dict(score.get("buckets"))
             lines.append(
                 "| {rank} | {profile} | {engine} | {model} | {total} | {reliability} | {tools} | {speed} | {resource} | {ok} | {promotable} |".format(
                     rank=rank,
@@ -61,7 +63,7 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         _api_separator(api_has_profiles),
     ]
     for item in api_results:
-        probe = _dict(item.get("probe"))
+        probe = as_dict(item.get("probe"))
         cells = [
             _cell(item.get("engine")),
             _cell(item.get("model")),
@@ -85,15 +87,15 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         _omp_separator(omp_has_profiles),
     ]
     for item in omp_results:
-        parsed = _dict(item.get("parsed"))
-        validation = _dict(item.get("validation"))
+        parsed = as_dict(item.get("parsed"))
+        validation = as_dict(item.get("validation"))
         cells = [
             _cell(item.get("engine")),
             _cell(item.get("model")),
             *([_cell(item.get("profile"))] if omp_has_profiles else []),
             _cell(item.get("task")),
             _ok(bool(item.get("ok"))),
-            _cell(", ".join(_string_list(parsed.get("tool_names")))),
+            _cell(", ".join(string_list_strict(parsed.get("tool_names")))),
             _cell(parsed.get("tool_execution_count")),
             _ok(bool(validation.get("ok"))) if validation else "",
             _format_number(item.get("elapsed_seconds")),
@@ -120,17 +122,6 @@ def write_summary(report_root: Path, summary: dict[str, Any]) -> dict[str, str]:
     markdown_path.write_text(render_markdown_report(summary), encoding="utf-8")
     return {"json": str(json_path), "markdown": str(markdown_path)}
 
-
-def _dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _list(value: Any) -> list[dict[str, Any]]:
-    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
-
-
-def _string_list(value: Any) -> list[str]:
-    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
 def _format_number(value: Any) -> str:
@@ -176,7 +167,7 @@ def _ranked_profile_scores(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _profile_score_sort_key(item: dict[str, Any]) -> tuple[bool, float]:
-    total = _dict(item.get("score")).get("total", 0)
+    total = as_dict(item.get("score")).get("total", 0)
     return (not _profile_score_promotable(item), -float(total if isinstance(total, (int, float)) else 0.0))
 
 
@@ -187,7 +178,7 @@ def _profile_score_promotable(item: dict[str, Any]) -> bool:
 def _snake_result(item: dict[str, Any]) -> str:
     if item.get("task") != "snake_game":
         return ""
-    validation = _dict(item.get("validation"))
+    validation = as_dict(item.get("validation"))
     if not validation:
         return _ok(bool(item.get("ok")))
     if validation.get("ok"):

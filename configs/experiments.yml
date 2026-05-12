@@ -5,6 +5,63 @@ metric_weights:
   resource_behavior: 0.25
 
 run_modes:
+  kir-ai-origin-main-smoke:
+    description: Direct OpenAI-compatible smoke benchmark for michaelasper/kir-ai exported from origin/main.
+    task_timeout_seconds: 120
+    request_timeout_seconds: 60
+    run_order: profile
+    engines:
+      - kir-ai-origin-main
+    model_filters:
+      - kir-ai-deterministic
+    profiles:
+      - kir-ai-deterministic-smoke
+    fail_fast_probes:
+      - chat_short
+      - chat_stream
+    probes:
+      - chat_short
+      - chat_stream
+      - throughput_short
+    tasks: []
+  kir-ai-origin-main-adversarial-chat:
+    description: Unpredictable multi-turn chat probe for michaelasper/kir-ai exported from origin/main through an inference backend.
+    task_timeout_seconds: 180
+    request_timeout_seconds: 90
+    run_order: profile
+    engines:
+      - kir-ai-origin-main
+    model_filters:
+      - kir-ai-qwen36-27b-mlx
+    profiles:
+      - kir-ai-qwen36-27b-mlx-adversarial-chat
+    fail_fast_probes:
+      - chat_short
+    probes:
+      - chat_short
+      - adversarial_chat
+    tasks: []
+  kir-ai-origin-main-omp-smoke:
+    description: First OMP compatibility smoke for michaelasper/kir-ai exported from origin/main.
+    task_timeout_seconds: 240
+    request_timeout_seconds: 120
+    run_order: profile
+    engines:
+      - kir-ai-origin-main
+    model_filters:
+      - kir-ai-deterministic
+    profiles:
+      - kir-ai-deterministic-omp-smoke
+    fail_fast_probes:
+      - chat_short
+    fail_fast_tasks:
+      - read_value
+    probes:
+      - chat_short
+      - tool_required
+      - json_object
+    tasks:
+      - read_value
   rapid-smoke:
     description: Focused Rapid-MLX confirmation profiles on the 4B smoke model.
     task_timeout_seconds: 240
@@ -53,6 +110,7 @@ run_modes:
       - thinking-enabled
       - server-deterministic
       - fast-prefill-4096
+      - pflash-auto
       - stream-interval-8
       - pin-system-prompt
       - cache-memory-35pct
@@ -256,6 +314,33 @@ run_modes:
       - edit_code_constant
       - bash_filter_count
       - repo_config_repair
+  rapid-0615-repo-config-repair-loop-gate:
+    description: Single-profile Rapid-MLX 0.6.15 Qwen35 repo_config_repair repro for repeated failed OMP tool-call loops.
+    task_timeout_seconds: 300
+    request_timeout_seconds: 1200
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - rapid-0615-qwen35-turbo-paged-32k-control
+    fail_fast_probes:
+      - tool_required
+      - tool_required_stream
+      - json_object
+    fail_fast_tasks:
+      - repo_config_repair
+    probes:
+      - tool_required
+      - tool_required_stream
+      - json_object
+    post_task_probes:
+      - tool_required_stream
+      - tool_required
+      - json_object
+    tasks:
+      - repo_config_repair
   rapid-0615-omp-compat-gate:
     description: Single-profile Rapid-MLX 0.6.15 Qwen35 OMP message-shape compatibility check after proxy normalization.
     task_timeout_seconds: 600
@@ -302,6 +387,7 @@ run_modes:
       - qwen3.6-35b-a3b-mlx-4bit
     profiles:
       - rapid-0615-qwen35-kv4-135k
+      - rapid-0615-qwen35-kv4-pflash-135k
       - rapid-0615-qwen35-turbo-paged-135k-control
       - rapid-0615-qwen35-kv4-pin-system-135k
     fail_fast_probes:
@@ -330,6 +416,65 @@ run_modes:
       - read_code_value
       - read_code_body_value
       - bash_filter_count
+  rapid-pflash-ttft-gate:
+    description: Narrow Rapid-MLX Qwen3.6 27B/35B 135K control-vs-PFlash gate for long-prompt TTFT and recall quality.
+    task_timeout_seconds: 600
+    request_timeout_seconds: 300
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - rapid-0615-qwen27-kv4-135k
+      - rapid-0615-qwen27-kv4-pflash-135k
+      - rapid-0615-qwen35-kv4-135k
+      - rapid-0615-qwen35-kv4-pflash-135k
+    fail_fast_probes:
+      - context_recall_stream_135k
+      - json_object_135k
+      - tool_required_135k
+    probes:
+      - chat_stream
+      - context_recall_stream_135k
+      - json_object_135k
+      - tool_required_135k
+    tasks: []
+  rapid-pflash-agentic-stress-gate:
+    description: Rapid-MLX Qwen35 135K control-vs-PFlash stress on agentic OMP workflows with short and long tool-using tasks.
+    task_timeout_seconds: 900
+    request_timeout_seconds: 1800
+    proxy_stream_heartbeat_seconds: 30
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - rapid-0615-qwen35-kv4-135k
+      - rapid-0615-qwen35-kv4-pflash-135k
+    fail_fast_probes:
+      - tool_required_135k
+      - json_object_135k
+      - context_recall_stream_135k
+    fail_fast_tasks:
+      - agentic_sequence
+      - repo_config_repair
+      - deep_config_repair_96k
+    probes:
+      - chat_stream
+      - tool_required_135k
+      - json_object_135k
+      - context_recall_stream_135k
+    post_task_probes:
+      - tool_required_stream
+      - tool_required_135k
+      - json_object_135k
+    tasks:
+      - agentic_sequence
+      - repo_config_repair
+      - deep_config_repair_96k
   vllm-mlx-smoke:
     description: vllm-mlx confirmed one-axis inference tuning profiles on the 4B smoke model.
     task_timeout_seconds: 240
@@ -653,6 +798,198 @@ run_modes:
       - edit_json
       - fix_test_minimal
       - fix_test
+  vllm-mlx-qwen-quality-gate:
+    description: Matched vllm-mlx quality gate comparing dense Qwen 27B against Qwen 35B A3B on correctness-heavy OMP tasks at 135K and 200K.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen27-overnight-135k-4096-control
+      - vllm-qwen35-overnight-135k-4096-control
+      - vllm-qwen27-overnight-200k-4096-frontier
+      - vllm-qwen35-overnight-200k-4096-frontier
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_code_value
+      - state_tracking_log
+      - bash_sum_required
+      - edit_code_constant
+      - fix_test_minimal
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_code_value
+      - read_code_body_value
+      - state_tracking_log
+      - bash_sum_required
+      - bash_filter_count
+      - edit_code_constant
+      - edit_json
+      - fix_test_minimal
+      - fix_test
+      - repo_config_repair
+      - deep_config_repair_96k
+    bonus_tasks:
+      - snake_game
+    bonus_min_score: 0.9
+  vllm-mlx-qwen-prefill-shape-gate:
+    description: 135K prefill-shape gate for Qwen 27B dense versus Qwen 35B A3B, comparing full and minimal OMP surfaces plus one single-session multi-step task.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen27-overnight-135k-4096-control
+      - vllm-qwen27-prefill-shape-135k-minimal-surface
+      - vllm-qwen35-overnight-135k-4096-control
+      - vllm-qwen35-overnight-135k-4096-minimal-surface
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_code_value
+      - state_tracking_log
+      - agentic_sequence
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_code_value
+      - state_tracking_log
+      - bash_sum_required
+      - edit_code_constant
+      - fix_test_minimal
+      - agentic_sequence
+  vllm-mlx-qwen35-minimal-confirm-gate:
+    description: Focused Qwen 35B A3B confirmation gate for the minimal OMP surface winner across 135K and 200K, with one full-surface 135K control.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3000
+    run_order: profile
+    engines:
+      - vllm-mlx
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    profiles:
+      - vllm-qwen35-overnight-135k-4096-control
+      - vllm-qwen35-overnight-135k-4096-minimal-surface
+      - vllm-qwen35-minimal-confirm-200k
+    fail_fast_probes:
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_code_value
+      - state_tracking_log
+      - bash_sum_required
+      - agentic_sequence
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_code_value
+      - state_tracking_log
+      - bash_sum_required
+      - edit_code_constant
+      - fix_test_minimal
+      - agentic_sequence
+      - repo_config_repair
+  gpt-oss-120b-smoke:
+    description: First GPT-OSS-120B canary across MLX servers at 32K, focused on startup, Harmony/gpt-oss tool parsing, JSON mode, and OMP basics.
+    task_timeout_seconds: 2400
+    request_timeout_seconds: 3600
+    run_order: profile
+    engines:
+      - vllm-mlx
+      - rapid-mlx
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    profiles:
+      - vllm-gpt-oss-120b-32k-control
+      - vllm-gpt-oss-120b-32k-minimal-surface
+      - rapid-gpt-oss-120b-32k-turbo-paged
+    fail_fast_probes:
+      - tool_required
+      - json_object
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_code_value
+      - state_tracking_log
+      - edit_code_constant
+    probes:
+      - chat_short
+      - throughput_short
+      - multi_turn
+      - tool_required
+      - json_object
+      - context_recall_32k
+    post_task_probes:
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_code_value
+      - state_tracking_log
+      - bash_sum_required
+      - edit_code_constant
+      - fix_test_minimal
+      - agentic_sequence
+  gpt-oss-120b-parser-compat:
+    description: GPT-OSS-120B parser compatibility sweep at 32K, comparing gpt-oss, harmony, auto, and no-reasoning variants before OMP tasks.
+    task_timeout_seconds: 600
+    request_timeout_seconds: 3600
+    run_order: profile
+    engines:
+      - vllm-mlx
+      - rapid-mlx
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    profiles:
+      - vllm-gpt-oss-120b-32k-control
+      - vllm-gpt-oss-120b-32k-no-reasoning
+      - vllm-gpt-oss-120b-32k-harmony
+      - vllm-gpt-oss-120b-32k-auto-parser
+      - rapid-gpt-oss-120b-32k-turbo-paged
+      - rapid-gpt-oss-120b-32k-harmony-turbo-paged
+      - rapid-gpt-oss-120b-32k-auto-parser-turbo-paged
+    fail_fast_probes: []
+    probes:
+      - chat_short
+      - multi_turn
+      - tool_shape
+      - tool_required
+      - tool_required_stream
+      - json_object
+      - context_recall_32k
+    tasks: []
   qwen35-llamacpp-compare:
     description: Compare llama.cpp GGUF with Metal flash attention against the promoted vllm-mlx Qwen 35B A3B setup. Llama.cpp runs first so startup/config issues fail quickly.
     task_timeout_seconds: 1200
@@ -1607,6 +1944,113 @@ run_modes:
       - bash_filter_count
       - edit_json
       - fix_test_minimal
+  mlx-granite-smoke:
+    description: Fast-fail Granite 4.1 30B MXFP4 compatibility smoke across MLX engines before any long-context tuning.
+    task_timeout_seconds: 600
+    request_timeout_seconds: 1200
+    retry_attempts: 1
+    run_order: profile
+    engines:
+      - vllm-mlx
+      - rapid-mlx
+      - omlx
+      - swiftlm
+    model_filters:
+      - granite-4.1-30b-mxfp4
+    profiles:
+      - vllm-granite-prefill-4096-ctx-32k
+      - rapid-granite-kv4-ctx-32k
+      - omlx-granite-ssd-cache-ctx-32k
+      - swiftlm-granite-ctx-32k
+    fail_fast_probes:
+      - chat_short
+      - json_object
+      - tool_required
+      - context_recall_32k
+    fail_fast_tasks:
+      - read_code_value
+      - bash_filter_count
+    probes:
+      - chat_short
+      - chat_stream
+      - json_object
+      - tool_required
+      - tool_required_stream
+      - context_recall_32k
+    post_task_probes:
+      - tool_required
+      - json_object
+      - context_recall_32k
+    tasks:
+      - read_code_value
+      - bash_filter_count
+      - edit_code_constant
+  mlx-deepseek-v4-flash-smoke:
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX release parser gate, fail-fast before OMP unless tool calls work.
+    task_timeout_seconds: 420
+    request_timeout_seconds: 900
+    retry_attempts: 1
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    profiles:
+      - rapid-deepseek-v4-flash-kv4-ctx-32k
+      - rapid-deepseek-v4-flash-hermes-kv4-ctx-32k
+      - rapid-deepseek-v4-flash-hermes-thinking-kv4-ctx-32k
+      - rapid-deepseek-v4-flash-qwen-kv4-ctx-32k
+    fail_fast_probes:
+      - chat_short
+      - tool_no_choice
+    fail_fast_tasks:
+      - read_code_value
+    probes:
+      - chat_short
+      - chat_stream
+      - tool_shape
+      - tool_no_choice
+      - tool_required
+      - tool_required_stream
+      - json_object
+    post_task_probes:
+      - tool_no_choice
+      - tool_required
+      - tool_required_stream
+      - json_object
+    tasks:
+      - read_code_value
+  mlx-deepseek-v4-flash-repair-smoke:
+    description: DeepSeek V4 Flash MXFP4 direct API repair lane across Rapid release variants, collecting parser/JSON evidence before OMP.
+    task_timeout_seconds: 300
+    request_timeout_seconds: 900
+    retry_attempts: 1
+    run_order: profile
+    engines:
+      - rapid-mlx
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    profiles:
+      - rapid-deepseek-v4-flash-kv4-ctx-32k
+      - rapid-deepseek-v4-flash-auto-kv4-ctx-32k
+      - rapid-deepseek-v4-flash-thinking-kv4-ctx-32k
+      - rapid-deepseek-v4-flash-no-kvquant-ctx-32k
+    fail_fast_probes:
+      - chat_short
+    probes:
+      - chat_short
+      - chat_stream
+      - deepseek_dsml_tool_required
+      - deepseek_dsml_thinking_tool_required
+      - deepseek_legacy_tool_required
+      - tool_shape
+      - tool_no_choice
+      - tool_required
+      - tool_required_system
+      - tool_required_weather
+      - tool_required_stream
+      - json_object
+    tasks: []
   omlx-gemma-context-gate:
     description: Isolate oMLX Gemma 31B Q4 task latency across broad tools, task-specific tools, warm SSD cache repeats, and larger context windows.
     task_timeout_seconds: 360
@@ -2119,6 +2563,46 @@ run_modes:
       - fix_test
 
 profiles:
+  kir-ai-deterministic-smoke:
+    engine: kir-ai-origin-main
+    description: Deterministic protocol-server smoke for kir-ai origin/main without OMP mutation.
+    model_filters:
+      - kir-ai-deterministic
+    command_overrides:
+      append_args:
+        - --deterministic-test-backend
+  kir-ai-qwen36-27b-mlx-adversarial-chat:
+    engine: kir-ai-origin-main
+    description: Direct adversarial multi-turn chat probe for kir-ai origin/main using Qwen3.6 27B through MLX.
+    model_filters:
+      - kir-ai-qwen36-27b-mlx
+    command_overrides:
+      append_args:
+        - --hf-snapshot
+        - mlx-community/Qwen3.6-27B-4bit
+        - --loader
+        - mlx
+        - --family
+        - qwen
+        - --start-mlx-server
+  kir-ai-deterministic-omp-smoke:
+    engine: kir-ai-origin-main
+    description: Minimal OMP tool workflow against kir-ai origin/main through the benchmark proxy.
+    model_filters:
+      - kir-ai-deterministic
+    command_overrides:
+      append_args:
+        - --deterministic-test-backend
+    omp_overrides:
+      provider_name: bench-kir-ai-origin-main
+      provider_context_window: 8192
+      provider_max_tokens: 256
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
   baseline-hermes:
     engine: rapid-mlx
     description: Current Rapid-MLX baseline using Hermes tool parsing and no-thinking mode.
@@ -2145,6 +2629,19 @@ profiles:
     command_overrides:
       upsert_args:
         --prefill-step-size: "4096"
+  pflash-auto:
+    engine: rapid-mlx
+    description: Enable PFlash-style long-prompt compression before Rapid-MLX prefill.
+    command_overrides:
+      upsert_args:
+        --pflash: "auto"
+        --pflash-threshold: "8192"
+        --pflash-keep-ratio: "0.25"
+        --pflash-min-keep-tokens: "2048"
+        --pflash-sink-tokens: "256"
+        --pflash-tail-tokens: "2048"
+        --pflash-block-size: "128"
+        --pflash-query-window: "512"
   chunked-prefill-2048:
     engine: rapid-mlx
     description: Enable scheduler chunked prefill at 2048 tokens.
@@ -2384,6 +2881,365 @@ profiles:
       append_args:
         - --kv-cache-turboquant
         - --use-paged-cache
+  rapid-gpt-oss-120b-32k-turbo-paged:
+    engine: rapid-mlx
+    description: Rapid-MLX GPT-OSS-120B 32K canary using Harmony/gpt-oss parsing with TurboQuant and paged cache.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides: &gpt_oss_minimal_omp
+      thinking: low
+      provider_name: bench-rapid-mlx-gpt-oss-120b-32k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: &rapid_gpt_oss_120b_32k_command
+      remove_args:
+        - --tool-call-parser
+        - hermes
+        - --no-thinking
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --tool-call-parser
+        - gpt-oss
+        - --reasoning-parser
+        - gpt_oss
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-gpt-oss-120b-32k-harmony-turbo-paged:
+    engine: rapid-mlx
+    description: Rapid-MLX GPT-OSS-120B 32K parser canary using the harmony tool parser and gpt_oss reasoning parser.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides:
+      <<: *gpt_oss_minimal_omp
+      provider_name: bench-rapid-mlx-gpt-oss-120b-32k-harmony
+    command_overrides:
+      remove_args:
+        - --tool-call-parser
+        - hermes
+        - --no-thinking
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --tool-call-parser
+        - harmony
+        - --reasoning-parser
+        - gpt_oss
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  rapid-gpt-oss-120b-32k-auto-parser-turbo-paged:
+    engine: rapid-mlx
+    description: Rapid-MLX GPT-OSS-120B 32K parser canary using auto tool parser detection with gpt_oss reasoning parser.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides:
+      <<: *gpt_oss_minimal_omp
+      provider_name: bench-rapid-mlx-gpt-oss-120b-32k-auto-parser
+    command_overrides:
+      remove_args:
+        - --tool-call-parser
+        - hermes
+        - --no-thinking
+      upsert_args:
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --tool-call-parser
+        - auto
+        - --reasoning-parser
+        - gpt_oss
+        - --kv-cache-turboquant
+        - --use-paged-cache
+  vllm-granite-prefill-4096-ctx-32k:
+    engine: vllm-mlx
+    description: Granite 4.1 30B vllm-mlx compatibility canary with Hermes tool parsing, no reasoning parser, and 32K KV cache.
+    model_filters:
+      - granite-4.1-30b-mxfp4
+    context_window: 32768
+    omp_overrides: &granite_minimal_omp
+      thinking:
+      provider_name: bench-granite-30b
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: &vllm_granite_32k_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --max-kv-size: "32768"
+        --timeout: "900"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - hermes
+  rapid-granite-kv4-ctx-32k:
+    engine: rapid-mlx
+    description: Granite 4.1 30B Rapid-MLX canary with Hermes tool parsing, no thinking mode, and promoted KV4 cache path.
+    model_filters:
+      - granite-4.1-30b-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *granite_minimal_omp
+      provider_name: bench-rapid-mlx-granite-30b-kv4
+    command_overrides:
+      upsert_args:
+        --tool-call-parser: "hermes"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  omlx-granite-ssd-cache-ctx-32k:
+    engine: omlx
+    description: Granite 4.1 30B oMLX compatibility canary with SSD prefix cache enabled.
+    model_filters:
+      - granite-4.1-30b-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *granite_minimal_omp
+      provider_name: bench-omlx-granite-30b-ssd-cache
+    command_overrides:
+      upsert_args:
+        --base-path: ".cache/engines/omlx-granite-ssd-cache-ctx-32k"
+        --paged-ssd-cache-dir: ".cache/engines/omlx-granite-ssd-cache-ctx-32k/ssd"
+        --hot-cache-max-size: "8GB"
+        --max-concurrent-requests: "1"
+        --initial-cache-blocks: "512"
+  swiftlm-granite-ctx-32k:
+    engine: swiftlm
+    description: Granite 4.1 30B SwiftLM compatibility canary with 32K context and conservative prefill chunks.
+    model_filters:
+      - granite-4.1-30b-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *granite_minimal_omp
+      provider_name: bench-swiftlm-granite-30b
+    command_overrides:
+      upsert_args:
+        --ctx-size: "32768"
+        --prefill-size: "1024"
+        --gpu-layers: "auto"
+  vllm-deepseek-v4-flash-ctx-32k:
+    engine: vllm-mlx
+    description: DeepSeek V4 Flash MXFP4 vllm-mlx 32K canary with explicit DeepSeek tool parser and no reasoning parser.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides: &deepseek_v4_flash_minimal_omp
+      thinking: high
+      provider_name: bench-vllm-mlx-deepseek-v4-flash
+      provider_max_tokens: 1024
+      compat:
+        supportsToolChoice: false
+        supportsReasoningEffort: true
+        reasoningEffortMap:
+          high: high
+          xhigh: max
+        requiresReasoningContentForToolCalls: true
+        requiresAssistantContentForToolCalls: true
+        extraBody:
+          thinking:
+            type: enabled
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: &vllm_deepseek_v4_flash_32k_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "32768"
+        --timeout: "1800"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --trust-remote-code
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - deepseek
+  rapid-deepseek-v4-flash-kv4-ctx-32k:
+    engine: rapid-mlx
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX 32K canary with explicit DeepSeek tool parser and QuantizedKVCache.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *deepseek_v4_flash_minimal_omp
+      provider_name: bench-rapid-mlx-deepseek-v4-flash
+    command_overrides:
+      upsert_args:
+        --tool-call-parser: "deepseek"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-deepseek-v4-flash-auto-kv4-ctx-32k:
+    engine: rapid-mlx
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX 32K canary using auto tool parser detection with QuantizedKVCache.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *deepseek_v4_flash_minimal_omp
+      provider_name: bench-rapid-mlx-deepseek-v4-flash-auto
+    command_overrides:
+      upsert_args:
+        --tool-call-parser: "auto"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-deepseek-v4-flash-hermes-kv4-ctx-32k:
+    engine: rapid-mlx
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX 32K canary using Hermes/raw-JSON parser with injected tool definitions.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *deepseek_v4_flash_minimal_omp
+      provider_name: bench-rapid-mlx-deepseek-v4-flash-hermes
+    command_overrides:
+      upsert_args:
+        --tool-call-parser: "hermes"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-deepseek-v4-flash-hermes-thinking-kv4-ctx-32k:
+    engine: rapid-mlx
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX 32K canary using Hermes/raw-JSON parser, injected tool definitions, and template thinking mode.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *deepseek_v4_flash_minimal_omp
+      provider_name: bench-rapid-mlx-deepseek-v4-flash-hermes-thinking
+    command_overrides:
+      remove_args:
+        - --no-thinking
+      upsert_args:
+        --tool-call-parser: "hermes"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-deepseek-v4-flash-qwen-kv4-ctx-32k:
+    engine: rapid-mlx
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX 32K canary using Qwen-style parser with injected tool definitions.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *deepseek_v4_flash_minimal_omp
+      provider_name: bench-rapid-mlx-deepseek-v4-flash-qwen
+    command_overrides:
+      upsert_args:
+        --tool-call-parser: "qwen"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-deepseek-v4-flash-thinking-kv4-ctx-32k:
+    engine: rapid-mlx
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX 32K canary allowing the model template thinking path while keeping DeepSeek parser and QuantizedKVCache.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *deepseek_v4_flash_minimal_omp
+      provider_name: bench-rapid-mlx-deepseek-v4-flash-thinking
+    command_overrides:
+      remove_args:
+        - --no-thinking
+      upsert_args:
+        --tool-call-parser: "deepseek"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-deepseek-v4-flash-no-kvquant-ctx-32k:
+    engine: rapid-mlx
+    description: DeepSeek V4 Flash MXFP4 Rapid-MLX 32K canary with full-precision KV cache to isolate whether KV4 hurts structured/tool behavior.
+    model_filters:
+      - deepseek-v4-flash-mxfp4
+    context_window: 32768
+    omp_overrides:
+      <<: *deepseek_v4_flash_minimal_omp
+      provider_name: bench-rapid-mlx-deepseek-v4-flash-no-kvquant
+    command_overrides:
+      upsert_args:
+        --tool-call-parser: "deepseek"
+        --chunked-prefill-tokens: "2048"
+        --cache-memory-percent: "0.35"
+        --stream-interval: "1"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
   rapid-0615-qwen35-kv4-135k:
     engine: rapid-mlx
     description: Rapid-MLX 0.6.15 Qwen35 135K candidate using promoted 4-bit QuantizedKVCache.
@@ -2393,6 +3249,26 @@ profiles:
     omp_overrides:
       <<: *rapid_0615_qwen35_omp
       provider_name: bench-rapid-mlx-0615-qwen35-kv4-135k
+      provider_context_window: 135168
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "4096"
+        --cache-memory-percent: "0.45"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+      append_args:
+        - --kv-cache-quantization
+  rapid-0615-qwen27-kv4-135k:
+    engine: rapid-mlx
+    description: Rapid-MLX Qwen27 135K control using promoted 4-bit QuantizedKVCache.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen27-kv4-135k
       provider_context_window: 135168
     command_overrides:
       upsert_args:
@@ -2425,6 +3301,62 @@ profiles:
       append_args:
         - --kv-cache-turboquant
         - --use-paged-cache
+  rapid-0615-qwen27-kv4-pflash-135k:
+    engine: rapid-mlx
+    description: Rapid-MLX Qwen27 135K KV4 candidate with PFlash-style prompt compression for long cold prefills.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen27-kv4-pflash-135k
+      provider_context_window: 135168
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "4096"
+        --cache-memory-percent: "0.45"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+        --pflash: "auto"
+        --pflash-threshold: "8192"
+        --pflash-keep-ratio: "0.20"
+        --pflash-min-keep-tokens: "8192"
+        --pflash-sink-tokens: "512"
+        --pflash-tail-tokens: "4096"
+        --pflash-block-size: "256"
+        --pflash-query-window: "1024"
+      append_args:
+        - --kv-cache-quantization
+  rapid-0615-qwen35-kv4-pflash-135k:
+    engine: rapid-mlx
+    description: Rapid-MLX Qwen35 135K KV4 candidate with PFlash-style prompt compression for long cold prefills.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 135168
+    omp_overrides:
+      <<: *rapid_0615_qwen35_omp
+      provider_name: bench-rapid-mlx-0615-qwen35-kv4-pflash-135k
+      provider_context_window: 135168
+    command_overrides:
+      upsert_args:
+        --chunked-prefill-tokens: "4096"
+        --cache-memory-percent: "0.45"
+        --stream-interval: "1"
+        --kv-cache-quantization-bits: "4"
+        --gpu-memory-utilization: "0.95"
+        --prefill-step-size: "4096"
+        --pflash: "auto"
+        --pflash-threshold: "8192"
+        --pflash-keep-ratio: "0.20"
+        --pflash-min-keep-tokens: "8192"
+        --pflash-sink-tokens: "512"
+        --pflash-tail-tokens: "4096"
+        --pflash-block-size: "256"
+        --pflash-query-window: "1024"
+      append_args:
+        - --kv-cache-quantization
   rapid-0615-qwen35-kv4-pin-system-135k:
     engine: rapid-mlx
     description: Rapid-MLX 0.6.15 Qwen35 135K KV4 candidate with pinned system prompt for OMP agent turns.
@@ -2942,6 +3874,154 @@ profiles:
         - grep
         - find
     command_overrides: *vllm_qwen35_hparam_200k_4096_command
+  vllm-qwen35-minimal-confirm-200k:
+    engine: vllm-mlx
+    description: Qwen 35B A3B 200K focused confirmation profile using the minimal OMP surface and repaired single-session agentic gate.
+    model_filters:
+      - qwen3.6-35b-a3b-mlx-4bit
+    context_window: 200000
+    post_task_probes:
+      - context_recall_200k
+    tasks:
+      - read_code_value
+      - state_tracking_log
+      - bash_sum_required
+      - edit_code_constant
+      - fix_test_minimal
+      - agentic_sequence
+      - repo_config_repair
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen35-minimal-confirm-200k
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "200000"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - qwen
+  vllm-gpt-oss-120b-32k-control:
+    engine: vllm-mlx
+    description: vllm-mlx GPT-OSS-120B 32K canary with Harmony/gpt-oss tool and reasoning parsers on the full OMP surface.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-gpt-oss-120b-32k-control
+      provider_max_tokens: 4096
+    command_overrides: &vllm_gpt_oss_120b_32k_command
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "32768"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gpt-oss
+        - --reasoning-parser
+        - gpt_oss
+  vllm-gpt-oss-120b-32k-minimal-surface:
+    engine: vllm-mlx
+    description: vllm-mlx GPT-OSS-120B 32K canary with reduced OMP prompt/tool surface.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides:
+      <<: *gpt_oss_minimal_omp
+      provider_name: bench-vllm-mlx-gpt-oss-120b-32k-minimal
+    command_overrides: *vllm_gpt_oss_120b_32k_command
+  vllm-gpt-oss-120b-32k-no-reasoning:
+    engine: vllm-mlx
+    description: vllm-mlx GPT-OSS-120B 32K parser canary with gpt-oss tools but no reasoning parser.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides:
+      <<: *gpt_oss_minimal_omp
+      provider_name: bench-vllm-mlx-gpt-oss-120b-32k-no-reasoning
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "32768"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - gpt-oss
+  vllm-gpt-oss-120b-32k-harmony:
+    engine: vllm-mlx
+    description: vllm-mlx GPT-OSS-120B 32K parser canary using harmony tool parser with gpt_oss reasoning parser.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides:
+      <<: *gpt_oss_minimal_omp
+      provider_name: bench-vllm-mlx-gpt-oss-120b-32k-harmony
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "32768"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - harmony
+        - --reasoning-parser
+        - gpt_oss
+  vllm-gpt-oss-120b-32k-auto-parser:
+    engine: vllm-mlx
+    description: vllm-mlx GPT-OSS-120B 32K parser canary using auto tool parser detection with gpt_oss reasoning parser.
+    model_filters:
+      - gpt-oss-120b-mlx-4bit
+    context_window: 32768
+    post_task_probes:
+      - context_recall_32k
+    omp_overrides:
+      <<: *gpt_oss_minimal_omp
+      provider_name: bench-vllm-mlx-gpt-oss-120b-32k-auto-parser
+    command_overrides:
+      upsert_args:
+        --prefill-step-size: "4096"
+        --stream-interval: "1"
+        --max-kv-size: "32768"
+        --timeout: "2400"
+        --gpu-memory-utilization: "0.95"
+      append_args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser
+        - auto
+        - --reasoning-parser
+        - gpt_oss
   vllm-qwen35-llamacpp-compare-135k:
     engine: vllm-mlx
     description: vllm-mlx side of the Qwen 35B 135K llama.cpp comparison, using the promoted 4096-prefill stream-1 setup.
@@ -3692,6 +4772,29 @@ profiles:
         - --enable-auto-tool-choice
         - --tool-call-parser
         - qwen
+  vllm-qwen27-prefill-shape-135k-minimal-surface:
+    engine: vllm-mlx
+    description: Dense Qwen 27B 135K profile with the same server settings as the control but a reduced OMP prompt/tool surface.
+    model_filters:
+      - qwen3.6-27b-mlx-4bit
+    context_window: 135168
+    post_task_probes:
+      - context_recall_135k
+    omp_overrides:
+      thinking: low
+      provider_name: bench-vllm-mlx-qwen27-prefill-shape-minimal
+      provider_max_tokens: 4096
+      disable_skills: true
+      disable_rules: true
+      disable_extensions: true
+      disable_title: true
+      tools:
+        - read
+        - bash
+        - edit
+        - grep
+        - find
+    command_overrides: *vllm_qwen27_overnight_135k_4096_command
   vllm-qwen35-overnight-135k-4096-control:
     engine: vllm-mlx
     description: Qwen 35B A3B 135K overnight control with full OMP surface and 4096 provider budget.

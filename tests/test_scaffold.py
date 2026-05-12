@@ -47,6 +47,8 @@ def test_mise_exposes_curated_benchmark_task_surface():
         "bench-rapid-0615-omp-compat-gate-bg",
         "bench-rapid-0615-context-gate",
         "bench-rapid-0615-context-gate-bg",
+        "bench-rapid-pflash-ttft-gate",
+        "bench-rapid-pflash-ttft-gate-bg",
         "bench-rapid-prefix-cache-debug",
         "bench-rapid-prefix-cache-debug-bg",
         "bench-omlx-large-gate",
@@ -59,8 +61,16 @@ def test_mise_exposes_curated_benchmark_task_surface():
         "bench-vllm-mlx-tool-compliance-gate-bg",
         "bench-vllm-mlx-qwen35-repair-loop-gate",
         "bench-vllm-mlx-qwen35-repair-loop-gate-bg",
+        "bench-vllm-mlx-qwen-quality-gate",
+        "bench-vllm-mlx-qwen-quality-gate-bg",
+        "bench-vllm-mlx-qwen-prefill-shape-gate",
+        "bench-vllm-mlx-qwen-prefill-shape-gate-bg",
         "bench-omp147-read-summary-gate",
         "bench-omp147-read-summary-gate-bg",
+        "bench-mlx-deepseek-v4-flash-smoke",
+        "bench-mlx-deepseek-v4-flash-smoke-bg",
+        "bench-mlx-deepseek-v4-flash-repair-smoke",
+        "bench-mlx-deepseek-v4-flash-repair-smoke-bg",
         "bench-mlx-overnight-production-stack",
         "bench-mlx-overnight-production-stack-bg",
         "bench-status",
@@ -74,6 +84,13 @@ def test_mise_exposes_curated_benchmark_task_surface():
         "bench-prune",
         "bench-kill",
         "bench-kill-dry-run",
+        "prod-models",
+        "prod-render",
+        "prod-start",
+        "prod-stop",
+        "prod-status",
+        "prod-omp",
+        "prod-smoke",
     }
     assert expected <= set(tasks)
 
@@ -81,6 +98,8 @@ def test_mise_exposes_curated_benchmark_task_surface():
         "bench-rapid-smoke",
         "bench-rapid-risk",
         "bench-rapid-overnight",
+        "bench-rapid-0615-hotfix-full",
+        "bench-rapid-0615-hotfix-full-bg",
         "bench-rapid-0610-cache-risk",
         "bench-rapid-0610-cache-confirm",
         "bench-rapid-latest-feature-gate",
@@ -115,6 +134,10 @@ def test_mise_exposes_curated_benchmark_task_surface():
     assert "benchmarks.run_bench" in tasks["bench"]["run"]
     assert "benchmarks.run_experiments" in "\n".join(tasks["bench-vllm-mlx-tool-compliance-gate"]["run"])
     assert "benchmarks.launch_detached" in tasks["bench-vllm-mlx-tool-compliance-gate-bg"]["run"]
+    assert "mlx-community/Qwen3.6-35B-A3B-4bit" in tasks["prod-models"]["run"]
+    assert "benchmarks.local_server start" in tasks["prod-start"]["run"]
+    assert "benchmarks.local_server stop" in tasks["prod-stop"]["run"]
+    assert "benchmarks.local_server smoke" in tasks["prod-smoke"]["run"]
 
     rapid_debug_run = "\n".join(tasks["bench-rapid-prefix-cache-debug"]["run"])
     assert tasks["bench-rapid-prefix-cache-debug"]["depends"] == ["sync", "upgrade-rapid"]
@@ -139,6 +162,24 @@ def test_mise_exposes_curated_benchmark_task_surface():
     assert "rapid-0615-context-gate" in rapid_0615_context_run
     assert "mlx-community/Qwen3.6-35B-A3B-4bit" in rapid_0615_context_run
     assert "rapid-0615-context-gate" in tasks["bench-rapid-0615-context-gate-bg"]["run"]
+
+    rapid_pflash_ttft_run = "\n".join(tasks["bench-rapid-pflash-ttft-gate"]["run"])
+    assert tasks["bench-rapid-pflash-ttft-gate"]["depends"] == ["sync", "upgrade-rapid"]
+    assert "rapid-pflash-ttft-gate" in rapid_pflash_ttft_run
+    assert "mlx-community/Qwen3.6-27B-4bit" in rapid_pflash_ttft_run
+    assert "mlx-community/Qwen3.6-35B-A3B-4bit" in rapid_pflash_ttft_run
+    assert "rapid-pflash-ttft-gate" in tasks["bench-rapid-pflash-ttft-gate-bg"]["run"]
+
+    rapid_pflash_agentic_run = "\n".join(tasks["bench-rapid-pflash-agentic-stress-gate"]["run"])
+    assert tasks["bench-rapid-pflash-agentic-stress-gate"]["depends"] == ["sync", "upgrade-rapid"]
+    assert "rapid-pflash-agentic-stress-gate" in rapid_pflash_agentic_run
+    assert "mlx-community/Qwen3.6-35B-A3B-4bit" in rapid_pflash_agentic_run
+    assert "rapid-pflash-agentic-stress-gate" in tasks["bench-rapid-pflash-agentic-stress-gate-bg"]["run"]
+
+    assert tasks["bench-speculative-tool-stress"]["depends"] == ["sync", "upgrade-rapid"]
+    assert "benchmarks.speculative_tool_stress" in tasks["bench-speculative-tool-stress"]["run"]
+    assert "${RAPID_MLX_VENV}/bin/python" in tasks["bench-speculative-tool-stress"]["run"]
+    assert "speculative-tool-stress" in tasks["bench-speculative-tool-stress-bg"]["run"]
 
     omlx_run = "\n".join(tasks["bench-omlx-large-gate"]["run"])
     assert "benchmarks.omlx_setup" in omlx_run
@@ -165,11 +206,43 @@ def test_mise_exposes_curated_benchmark_task_surface():
     assert "vllm-mlx-qwen35-repair-loop-gate" in repair_run
     assert "mlx-community/Qwen3.6-35B-A3B-4bit" in repair_run
 
+    quality_run = "\n".join(tasks["bench-vllm-mlx-qwen-quality-gate"]["run"])
+    assert tasks["bench-vllm-mlx-qwen-quality-gate"]["depends"] == ["sync"]
+    assert "vllm-mlx-qwen-quality-gate" in quality_run
+    assert "mlx-community/Qwen3.6-27B-4bit" in quality_run
+    assert "mlx-community/Qwen3.6-35B-A3B-4bit" in quality_run
+    assert "vllm-mlx-qwen-quality-gate" in tasks["bench-vllm-mlx-qwen-quality-gate-bg"]["run"]
+
+    prefill_shape_run = "\n".join(tasks["bench-vllm-mlx-qwen-prefill-shape-gate"]["run"])
+    assert tasks["bench-vllm-mlx-qwen-prefill-shape-gate"]["depends"] == ["sync"]
+    assert "vllm-mlx-qwen-prefill-shape-gate" in prefill_shape_run
+    assert "mlx-community/Qwen3.6-27B-4bit" in prefill_shape_run
+    assert "mlx-community/Qwen3.6-35B-A3B-4bit" in prefill_shape_run
+    assert "vllm-mlx-qwen-prefill-shape-gate" in tasks["bench-vllm-mlx-qwen-prefill-shape-gate-bg"]["run"]
+
     read_gate = "\n".join(tasks["bench-omp147-read-summary-gate"]["run"])
     assert tasks["bench-omp147-read-summary-gate"]["depends"] == ["sync", "install-llama-cpp"]
     assert "benchmarks.omlx_setup" in read_gate
     assert "omp147-read-summary-gate" in read_gate
     assert "unsloth/Qwen3.6-35B-A3B-GGUF" in read_gate
+
+    deepseek_smoke = "\n".join(tasks["bench-mlx-deepseek-v4-flash-smoke"]["run"])
+    assert tasks["bench-mlx-deepseek-v4-flash-smoke"]["depends"] == ["sync", "upgrade-rapid"]
+    assert "zsh -lic" in deepseek_smoke
+    assert "benchmarks.patch_rapid_tool_injection" not in deepseek_smoke
+    assert "hf download mlx-community/DeepSeek-V4-Flash-mxfp4" in deepseek_smoke
+    assert "mlx-deepseek-v4-flash-smoke" in deepseek_smoke
+    assert "benchmarks.omlx_setup" not in deepseek_smoke
+    assert "mlx-deepseek-v4-flash-smoke" in tasks["bench-mlx-deepseek-v4-flash-smoke-bg"]["run"]
+
+    deepseek_repair = "\n".join(tasks["bench-mlx-deepseek-v4-flash-repair-smoke"]["run"])
+    assert tasks["bench-mlx-deepseek-v4-flash-repair-smoke"]["depends"] == [
+        "sync",
+        "upgrade-rapid",
+    ]
+    assert "hf download mlx-community/DeepSeek-V4-Flash-mxfp4" in deepseek_repair
+    assert "mlx-deepseek-v4-flash-repair-smoke" in deepseek_repair
+    assert "mlx-deepseek-v4-flash-repair-smoke" in tasks["bench-mlx-deepseek-v4-flash-repair-smoke-bg"]["run"]
 
     production_stack_run = "\n".join(tasks["bench-mlx-overnight-production-stack"]["run"])
     assert tasks["bench-mlx-overnight-production-stack"]["depends"] == ["sync", "install-llama-cpp"]
@@ -215,9 +288,19 @@ def test_mise_exposes_engine_install_upgrade_and_model_helpers():
 
     install_rapid = "\n".join(tasks["install-rapid-mlx"]["run"])
     upgrade_rapid = "\n".join(tasks["upgrade-rapid-mlx"]["run"])
-    assert "uv pip install --python ${RAPID_MLX_VENV}/bin/python rapid-mlx" in install_rapid
+    assert "RAPID_MLX_SOURCE" in config["env"]
+    assert (
+        "uv pip install --python ${RAPID_MLX_VENV}/bin/python --reinstall-package rapid-mlx -e ${RAPID_MLX_SOURCE}"
+        in install_rapid
+    )
+    assert (
+        "uv pip install --python ${RAPID_MLX_VENV}/bin/python --reinstall-package rapid-mlx -e ${RAPID_MLX_SOURCE}"
+        in upgrade_rapid
+    )
+    assert "patch_rapid_chat_template" not in install_rapid
+    assert "patch_rapid_chat_template" not in upgrade_rapid
     assert "rapid-mlx==" not in install_rapid
-    assert "--upgrade --refresh-package rapid-mlx rapid-mlx" in upgrade_rapid
+    assert "--upgrade --refresh-package rapid-mlx --reinstall-package rapid-mlx rapid-mlx" in upgrade_rapid
     assert "rapid-mlx==" not in upgrade_rapid
     assert "version('rapid-mlx')" in upgrade_rapid
     assert tasks["upgrade-rapid"]["depends"] == ["upgrade-rapid-mlx"]

@@ -28,6 +28,25 @@ large_models:
   - name: gemma-4-31b-it-bf16
     mlx_ref: mlx-community/gemma-4-31B-it-bf16
     context_window: 32768
+experiment_models:
+  - name: gpt-oss-120b-mlx-4bit
+    mlx_ref: mlx-community/gpt-oss-120b-4bit
+    gguf_ref: ggml-org/gpt-oss-120b-GGUF
+    gguf_file: gpt-oss-120b-mxfp4-00001-of-00003.gguf
+    gguf_local_dir: .cache/gguf/gpt-oss-120b-mxfp4
+    context_window: 131072
+  - name: granite-4.1-30b-mxfp4
+    mlx_ref: mlx-community/granite-4.1-30b-mxfp4
+    context_window: 131072
+  - name: deepseek-v4-flash-mxfp4
+    mlx_ref: mlx-community/DeepSeek-V4-Flash-mxfp4
+    context_window: 131072
+  - name: kir-ai-deterministic
+    hf_ref: local-qwen36
+    context_window: 8192
+  - name: kir-ai-qwen36-27b-mlx
+    hf_ref: local-qwen36-27b
+    context_window: 32768
 engines:
   - name: vllm-mlx
     kind: mlx
@@ -144,3 +163,26 @@ experiment_engines:
       - --ubatch-size
       - "1024"
       - --metrics
+  - name: kir-ai-origin-main
+    kind: hf
+    port: 8021
+    proxy_port: 8121
+    executable: .venvs/bench/bin/python
+    normalize_message_content: true
+    normalize_system_messages: true
+    served_model_template: "{model_ref}"
+    args:
+      - -m
+      - benchmarks.kir_ai_origin
+      - serve
+      - --source-repo
+      - ../kir-ai
+      - --workspace
+      - .cache/kir-ai/origin-main
+      - --revision
+      - origin/main
+      - --release
+      - --addr
+      - "{host}:{port}"
+      - --model-id
+      - "{served_model}"

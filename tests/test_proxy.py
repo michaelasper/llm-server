@@ -1,3 +1,4 @@
+import asyncio
 import gzip
 import json
 from pathlib import Path
@@ -166,6 +167,40 @@ def test_streaming_proxy_passes_chunks_and_writes_trace(monkeypatch, tmp_path):
     assert trace["response_metrics"]["assistant_tool_calls"] == 2
 
 
+def test_streaming_proxy_emits_openai_heartbeat_chunks_without_tracing_them(monkeypatch, tmp_path):
+    trace_path = tmp_path / "traces" / "proxy.jsonl"
+    chunks = [b'data: {"choices":[{"delta":{"content":"done"}}]}\n\n']
+    app = create_proxy_app(
+        target_base_url="http://upstream.test",
+        trace_path=trace_path,
+        stream_heartbeat_seconds=0.01,
+    )
+    fake_client = _FakeAsyncClient(
+        _FakeResponse(
+            chunks,
+            headers={"content-type": "text/event-stream"},
+            chunk_delay_seconds=0.03,
+        )
+    )
+    monkeypatch.setattr("benchmarks.proxy.httpx.AsyncClient", lambda timeout: fake_client)
+
+    with TestClient(app).stream(
+        "POST",
+        "/v1/chat/completions",
+        json={"stream": True, "model": "test-model"},
+    ) as response:
+        body = b"".join(response.iter_bytes())
+
+    assert response.status_code == 200
+    assert b": keepalive\n\n" not in body
+    assert b'"id":"chatcmpl-proxy-heartbeat"' in body
+    assert b'"model":"test-model"' in body
+    assert b'"choices":[{"index":0,"delta":{}}]' in body
+    assert body.endswith(chunks[0])
+    trace = json.loads(trace_path.read_text().splitlines()[0])
+    assert trace["response_text_prefix"] == chunks[0].decode()
+
+
 def test_proxy_decodes_encoded_upstream_body_when_stripping_content_encoding(monkeypatch, tmp_path):
     trace_path = tmp_path / "traces" / "proxy.jsonl"
     decoded_body = b'{"choices":[{"message":{"tool_calls":[{"id":"call_1"}]}}]}'
@@ -245,16 +280,21 @@ class _FakeStreamContext:
 
 
 class _FakeResponse:
-    def __init__(self, chunks, status_code=200, headers=None, decoded_chunks=None):
+    def __init__(self, chunks, status_code=200, headers=None, decoded_chunks=None, chunk_delay_seconds=0):
         self._chunks = chunks
         self._decoded_chunks = decoded_chunks or chunks
+        self._chunk_delay_seconds = chunk_delay_seconds
         self.status_code = status_code
         self.headers = headers or {}
 
     async def aiter_raw(self):
         for chunk in self._chunks:
+            if self._chunk_delay_seconds:
+                await asyncio.sleep(self._chunk_delay_seconds)
             yield chunk
 
     async def aiter_bytes(self):
         for chunk in self._decoded_chunks:
+            if self._chunk_delay_seconds:
+                await asyncio.sleep(self._chunk_delay_seconds)
             yield chunk
